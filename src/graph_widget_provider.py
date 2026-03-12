@@ -118,20 +118,43 @@ def _render_plot(graph_manager, graph_ids, bg_color, grid_color,
         graph_ids = [graph_ids]
 
     multi = len(graph_ids) > 1
-    if multi:
+    # Check if any single graph has multiple series
+    needs_legend = multi
+    if not multi and len(graph_ids) == 1:
+        peek = graph_manager.loadGraphData(graph_ids[0])
+        if len(peek.get("series", [])) > 1:
+            needs_legend = True
+    if needs_legend:
         pw.addLegend(offset=(10, 10))
 
     has_data = False
+    color_idx = 0
     for i, gid in enumerate(graph_ids):
         data = graph_manager.loadGraphData(gid)
         x = data.get("x", [])
-        y = data.get("y", [])
-        color = COMBINE_COLORS[i % len(COMBINE_COLORS)] if multi else line_color
-        if x and y:
-            meta = graph_manager.getGraphMeta(gid)
-            name = meta.get("name", gid) if multi else None
-            _plot_data(pw, x, y, color, name, graph_type, bg_color)
-            has_data = True
+        series = data.get("series", [])
+
+        # Multi-series within a single graph (multi-column selection)
+        if series and len(series) > 1:
+            for s in series:
+                sy = s.get("y", [])
+                sname = s.get("name", "")
+                sunit = s.get("unit", "")
+                label = f"{sname} ({sunit})" if sunit else sname
+                color = COMBINE_COLORS[color_idx % len(COMBINE_COLORS)]
+                color_idx += 1
+                if x and sy:
+                    _plot_data(pw, x, sy, color, label, graph_type, bg_color)
+                    has_data = True
+        else:
+            y = data.get("y", [])
+            color = COMBINE_COLORS[i % len(COMBINE_COLORS)] if multi else line_color
+            color_idx += 1
+            if x and y:
+                meta = graph_manager.getGraphMeta(gid)
+                name = meta.get("name", gid) if multi else None
+                _plot_data(pw, x, y, color, name, graph_type, bg_color)
+                has_data = True
 
     if not has_data:
         sample_x = np.linspace(0, 10, 100)
@@ -229,9 +252,18 @@ class GraphWidgetProvider(QObject):
         data = self._graph_manager.loadGraphData(graph_id)
         x = data.get("x", [])
         y = data.get("y", [])
-        if not x or not y:
+        series = data.get("series", [])
+        if not x or (not y and not series):
             return ""
-        xa, ya = np.array(x), np.array(y)
+        xa = np.array(x)
+        # Combine y ranges from all series
+        if series and len(series) > 1:
+            all_y = []
+            for s in series:
+                all_y.extend(s.get("y", []))
+            ya = np.array(all_y)
+        else:
+            ya = np.array(y)
         return json.dumps({
             "xmin": float(xa.min()), "xmax": float(xa.max()),
             "ymin": float(ya.min()), "ymax": float(ya.max())
@@ -299,8 +331,27 @@ class GraphWidgetProvider(QObject):
         data = self._graph_manager.loadGraphData(graph_id)
         x = data.get("x", [])
         y = data.get("y", [])
-        if not y:
+        series = data.get("series", [])
+        if not y and not series:
             return "No data"
+
+        # Multi-series stats
+        if series and len(series) > 1:
+            lines = [f"Puntos: {len(x)}",
+                     f"Rango X: [{min(x):.2f}, {max(x):.2f}]", ""]
+            for s in series:
+                sy = np.array(s.get("y", []))
+                sname = s.get("name", "?")
+                sunit = s.get("unit", "")
+                label = f"{sname} ({sunit})" if sunit else sname
+                lines.append(f"── {label} ──")
+                lines.append(f"  Min: {sy.min():.4f}")
+                lines.append(f"  Max: {sy.max():.4f}")
+                lines.append(f"  Media: {sy.mean():.4f}")
+                lines.append(f"  Std: {sy.std():.4f}")
+                lines.append("")
+            return "\n".join(lines)
+
         ya = np.array(y)
         return (
             f"Puntos: {len(y)}\n"
@@ -333,12 +384,20 @@ class GraphWidgetProvider(QObject):
             data = self._graph_manager.loadGraphData(graph_id)
             x = data.get("x", [])
             y = data.get("y", [])
+            series = data.get("series", [])
             meta = self._graph_manager.getGraphMeta(graph_id)
             with open(save_path, "w", encoding="utf-8") as f:
                 f.write(f"# {meta.get('name', graph_id)}\n")
-                f.write("# x, y\n")
-                for xi, yi in zip(x, y):
-                    f.write(f"{xi}, {yi}\n")
+                if series and len(series) > 1:
+                    headers = ["x"] + [s.get("name", f"y{i}") for i, s in enumerate(series)]
+                    f.write("# " + ", ".join(headers) + "\n")
+                    for ri in range(len(x)):
+                        row = [str(x[ri])] + [str(s["y"][ri]) if ri < len(s["y"]) else "" for s in series]
+                        f.write(", ".join(row) + "\n")
+                else:
+                    f.write("# x, y\n")
+                    for xi, yi in zip(x, y):
+                        f.write(f"{xi}, {yi}\n")
             return ""
         except Exception as e:
             return str(e)

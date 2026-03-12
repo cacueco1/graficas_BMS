@@ -25,7 +25,7 @@ ApplicationWindow {
     property string fullscreenGraphId: ""   // empty = no fullscreen
     property string contextMenuGraphId: ""  // tracks which panel opened the menu
     property string renameGraphId: ""       // tracks which graph is being renamed
-    property int selectedColumn: -1          // selected column index for multi-col CSV
+    property var selectedColumns: []          // selected column indices for multi-col CSV
     property var pendingColumns: []          // columns detected in multi-col CSV
 
     function isSelected(gid) {
@@ -662,6 +662,8 @@ ApplicationWindow {
             property string combineIds: ""    // "id1+id2" when combined
             property string combineTitle: ""  // title for combined view
             property string graphType: "line" // line|scatter|line_dots|bar|area|step|moving_avg|trend
+            property bool is1553: false        // true for 1553 bus monitor analysis view
+            property var analysisData: null    // cached 1553 analysis results
 
             // Axis unit labels (parsed from log header)
             property string xUnit: ""
@@ -774,14 +776,26 @@ ApplicationWindow {
 
             onGraphIdChanged: {
                 if (graphId !== "") {
-                    zoomXMin = NaN; zoomXMax = NaN
-                    zoomYMin = NaN; zoomYMax = NaN
-                    // Load units from log header
-                    var units = graphManager.getGraphUnits(graphId)
-                    xUnit = units.x_unit || ""
-                    yUnit = units.y_unit || ""
-                    initDataRange()
-                    panelGraphImage.reload()
+                    var meta = graphManager.getGraphMeta(graphId)
+                    is1553 = (meta.format === "1553")
+                    if (is1553) {
+                        analysisData = graphManager.analyze1553(graphId)
+                        // Load first table page
+                        var rows = graphManager.get1553TablePage(graphId, 0, 100)
+                        bus1553Container.tableModel.clear()
+                        for (var r = 0; r < rows.length; r++) {
+                            bus1553Container.tableModel.append(rows[r])
+                        }
+                        bus1553Container.tablePage1553 = 0
+                    } else {
+                        zoomXMin = NaN; zoomXMax = NaN
+                        zoomYMin = NaN; zoomYMax = NaN
+                        var units = graphManager.getGraphUnits(graphId)
+                        xUnit = units.x_unit || ""
+                        yUnit = units.y_unit || ""
+                        initDataRange()
+                        panelGraphImage.reload()
+                    }
                 }
             }
 
@@ -1189,6 +1203,7 @@ ApplicationWindow {
                     radius: 8
                     color: colors.graphBg || "#0f172a"
                     clip: true
+                    visible: !panel.is1553
 
                     Image {
                         id: panelGraphImage
@@ -1785,6 +1800,460 @@ ApplicationWindow {
                         function onThemeChanged() { panelGraphImage.reload() }
                     }
                 }
+
+                // ═══════════════════════════════════════
+                //  1553 BUS MONITOR ANALYSIS VIEW
+                // ═══════════════════════════════════════
+                Rectangle {
+                    id: bus1553Container
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    radius: 8
+                    color: colors.graphBg || "#0f172a"
+                    clip: true
+                    visible: panel.is1553
+
+                    property int currentTab: 0   // 0=Stats, 1=Changes, 2=Table
+                    property int tablePage1553: 0
+                    property alias tableModel: tableModel1553
+                    ListModel { id: tableModel1553 }
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        spacing: 0
+
+                        // Tab bar
+                        Row {
+                            Layout.fillWidth: true
+                            spacing: 2
+
+                            Repeater {
+                                model: [
+                                    { label: tr("tab_stats"), icon: "fa5s.chart-pie" },
+                                    { label: tr("tab_changes"), icon: "fa5s.exchange-alt" },
+                                    { label: tr("tab_table"), icon: "fa5s.table" }
+                                ]
+
+                                Rectangle {
+                                    required property var modelData
+                                    required property int index
+                                    width: Math.max(tabLabel.implicitWidth + 48, 100)
+                                    height: 36
+                                    radius: 8
+                                    color: bus1553Container.currentTab === index ? (colors.accent || "#06b6d4") + "30"
+                                         : tabMouse.containsMouse ? (colors.hover || "#334155") : "transparent"
+                                    border.color: bus1553Container.currentTab === index ? (colors.accent || "#06b6d4") : "transparent"
+                                    border.width: 1
+
+                                    Row {
+                                        anchors.centerIn: parent
+                                        spacing: 6
+                                        Image {
+                                            source: iconSource(modelData.icon,
+                                                bus1553Container.currentTab === index ? (colors.accent || "#06b6d4") : (colors.textSecondary || "#94a3b8"), 13)
+                                            sourceSize: Qt.size(13, 13); smooth: true
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                        Text {
+                                            id: tabLabel
+                                            text: modelData.label
+                                            color: bus1553Container.currentTab === index ? (colors.accent || "#06b6d4") : (colors.textSecondary || "#94a3b8")
+                                            font.pixelSize: 13; font.bold: bus1553Container.currentTab === index
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                    }
+                                    MouseArea {
+                                        id: tabMouse
+                                        anchors.fill: parent; hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: bus1553Container.currentTab = index
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true; height: 1
+                            color: colors.border || "#334155"
+                        }
+
+                        // ── TAB 0: Stats ──
+                        Flickable {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            visible: bus1553Container.currentTab === 0
+                            contentHeight: statsCol.height
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+
+                            ScrollBar.vertical: ScrollBar {
+                                policy: ScrollBar.AsNeeded
+                                contentItem: Rectangle { implicitWidth: 4; radius: 2; color: colors.textSecondary || "#94a3b8"; opacity: 0.4 }
+                            }
+
+                            ColumnLayout {
+                                id: statsCol
+                                width: parent.width
+                                spacing: 12
+
+                                Item { height: 8 }
+
+                                // Summary cards
+                                GridLayout {
+                                    Layout.fillWidth: true
+                                    columns: 3
+                                    columnSpacing: 10
+                                    rowSpacing: 10
+
+                                    Repeater {
+                                        model: {
+                                            if (!panel.analysisData || !panel.analysisData.stats) return []
+                                            var s = panel.analysisData.stats
+                                            return [
+                                                { label: tr("total_records"), value: s.total.toString(), ico: "fa5s.database" },
+                                                { label: tr("duration_label"), value: s.duration, ico: "fa5s.clock" },
+                                                { label: tr("avg_dt"), value: s.avg_dt.toFixed(6) + " s", ico: "fa5s.stopwatch" },
+                                                { label: tr("min_dt"), value: s.min_dt.toFixed(6) + " s", ico: "fa5s.arrow-down" },
+                                                { label: tr("max_dt"), value: s.max_dt.toFixed(6) + " s", ico: "fa5s.arrow-up" },
+                                                { label: tr("errors_label"), value: s.errors.toString(), ico: "fa5s.exclamation-circle" },
+                                                { label: tr("warnings_label"), value: s.warnings.toString(), ico: "fa5s.exclamation-triangle" },
+                                                { label: tr("total_changes_label"), value: (panel.analysisData.total_changes || 0).toString(), ico: "fa5s.exchange-alt" },
+                                                { label: tr("data_words"), value: s.word_count.toString(), ico: "fa5s.microchip" }
+                                            ]
+                                        }
+
+                                        Rectangle {
+                                            required property var modelData
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: 72
+                                            radius: 10
+                                            color: (colors.surface || "#282840")
+
+                                            ColumnLayout {
+                                                anchors.fill: parent
+                                                anchors.margins: 10
+                                                spacing: 4
+
+                                                Row {
+                                                    spacing: 6
+                                                    Image {
+                                                        source: iconSource(modelData.ico, colors.accent || "#06b6d4", 13)
+                                                        sourceSize: Qt.size(13, 13); smooth: true
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                    }
+                                                    Text {
+                                                        text: modelData.label
+                                                        color: colors.textSecondary || "#94a3b8"
+                                                        font.pixelSize: 11
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                    }
+                                                }
+                                                Text {
+                                                    text: modelData.value
+                                                    color: colors.text || "#e2e8f0"
+                                                    font.pixelSize: 18; font.bold: true
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Message type breakdown
+                                Text {
+                                    text: tr("msg_types")
+                                    color: colors.text || "#e2e8f0"
+                                    font.pixelSize: 14; font.bold: true
+                                    Layout.topMargin: 4
+                                }
+
+                                Repeater {
+                                    model: (panel.analysisData && panel.analysisData.stats) ? panel.analysisData.stats.msg_types : []
+
+                                    Rectangle {
+                                        required property var modelData
+                                        Layout.fillWidth: true
+                                        height: 36; radius: 8
+                                        color: colors.surface || "#282840"
+
+                                        RowLayout {
+                                            anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12
+                                            Text {
+                                                text: modelData.type
+                                                color: colors.text || "#e2e8f0"
+                                                font.pixelSize: 13; font.bold: true
+                                                Layout.fillWidth: true
+                                            }
+                                            Rectangle {
+                                                width: countText.implicitWidth + 16; height: 24; radius: 12
+                                                color: (colors.accent || "#06b6d4") + "25"
+                                                Text {
+                                                    id: countText
+                                                    anchors.centerIn: parent
+                                                    text: modelData.count.toString()
+                                                    color: colors.accent || "#06b6d4"
+                                                    font.pixelSize: 12; font.bold: true
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Word ranges
+                                Text {
+                                    text: tr("word_ranges")
+                                    color: colors.text || "#e2e8f0"
+                                    font.pixelSize: 14; font.bold: true
+                                    Layout.topMargin: 4
+                                }
+
+                                Repeater {
+                                    model: (panel.analysisData && panel.analysisData.stats) ? panel.analysisData.stats.word_ranges : []
+
+                                    Rectangle {
+                                        required property var modelData
+                                        Layout.fillWidth: true
+                                        height: 36; radius: 8
+                                        color: colors.surface || "#282840"
+
+                                        RowLayout {
+                                            anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12
+                                            Text {
+                                                text: "Word " + modelData.word
+                                                color: colors.text || "#e2e8f0"
+                                                font.pixelSize: 13; font.bold: true
+                                            }
+                                            Text {
+                                                text: modelData.unique + " " + tr("unique_values")
+                                                color: colors.textSecondary || "#94a3b8"
+                                                font.pixelSize: 12
+                                                Layout.fillWidth: true
+                                            }
+                                            Text {
+                                                text: modelData.values.join(", ")
+                                                color: colors.accent || "#06b6d4"
+                                                font.pixelSize: 11; font.family: "Consolas"
+                                                elide: Text.ElideRight
+                                                Layout.maximumWidth: 300
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Item { height: 8 }
+                            }
+                        }
+
+                        // ── TAB 1: Changes ──
+                        Flickable {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            visible: bus1553Container.currentTab === 1
+                            contentHeight: changesCol.height
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+
+                            ScrollBar.vertical: ScrollBar {
+                                policy: ScrollBar.AsNeeded
+                                contentItem: Rectangle { implicitWidth: 4; radius: 2; color: colors.textSecondary || "#94a3b8"; opacity: 0.4 }
+                            }
+
+                            ColumnLayout {
+                                id: changesCol
+                                width: parent.width
+                                spacing: 4
+
+                                Item { height: 4 }
+
+                                Text {
+                                    text: {
+                                        var total = panel.analysisData ? (panel.analysisData.total_changes || 0) : 0
+                                        var shown = panel.analysisData ? (panel.analysisData.changes || []).length : 0
+                                        return tr("changes_header").replace("{total}", total).replace("{shown}", shown)
+                                    }
+                                    color: colors.textSecondary || "#94a3b8"
+                                    font.pixelSize: 12
+                                }
+
+                                Repeater {
+                                    model: (panel.analysisData) ? panel.analysisData.changes : []
+
+                                    Rectangle {
+                                        required property var modelData
+                                        required property int index
+                                        Layout.fillWidth: true
+                                        height: changeContent.implicitHeight + 16
+                                        radius: 8
+                                        color: index % 2 === 0 ? (colors.surface || "#282840") : "transparent"
+
+                                        ColumnLayout {
+                                            id: changeContent
+                                            anchors.left: parent.left; anchors.right: parent.right
+                                            anchors.margins: 10
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            spacing: 4
+
+                                            RowLayout {
+                                                spacing: 8
+                                                Rectangle {
+                                                    width: recLabel.implicitWidth + 12; height: 22; radius: 6
+                                                    color: (colors.accent || "#06b6d4") + "25"
+                                                    Text {
+                                                        id: recLabel; anchors.centerIn: parent
+                                                        text: "#" + modelData.record
+                                                        color: colors.accent || "#06b6d4"
+                                                        font.pixelSize: 11; font.bold: true; font.family: "Consolas"
+                                                    }
+                                                }
+                                                Text {
+                                                    text: modelData.time_str
+                                                    color: colors.textSecondary || "#94a3b8"
+                                                    font.pixelSize: 12; font.family: "Consolas"
+                                                }
+                                                Text {
+                                                    text: modelData.msg
+                                                    color: colors.text || "#e2e8f0"
+                                                    font.pixelSize: 12
+                                                }
+                                            }
+
+                                            // Diff details
+                                            Flow {
+                                                Layout.fillWidth: true
+                                                spacing: 6
+
+                                                Repeater {
+                                                    model: modelData.diffs
+
+                                                    Rectangle {
+                                                        required property var modelData
+                                                        width: diffRow.implicitWidth + 12
+                                                        height: 24; radius: 6
+                                                        color: (colors.danger || "#ef4444") + "15"
+
+                                                        Row {
+                                                            id: diffRow
+                                                            anchors.centerIn: parent; spacing: 4
+                                                            Text {
+                                                                text: "W" + modelData.word + ":"
+                                                                color: colors.textSecondary || "#94a3b8"
+                                                                font.pixelSize: 11; font.family: "Consolas"
+                                                            }
+                                                            Text {
+                                                                text: modelData.old
+                                                                color: colors.danger || "#ef4444"
+                                                                font.pixelSize: 11; font.family: "Consolas"
+                                                                font.strikeout: true
+                                                            }
+                                                            Text {
+                                                                text: "→"
+                                                                color: colors.textSecondary || "#94a3b8"
+                                                                font.pixelSize: 11
+                                                            }
+                                                            Text {
+                                                                text: modelData["new"]
+                                                                color: "#10b981"
+                                                                font.pixelSize: 11; font.family: "Consolas"
+                                                                font.bold: true
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Item { height: 8 }
+                            }
+                        }
+
+                        // ── TAB 2: Table ──
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            visible: bus1553Container.currentTab === 2
+                            spacing: 0
+
+                            // Table header
+                            Rectangle {
+                                Layout.fillWidth: true
+                                height: 32; radius: 4
+                                color: colors.surface || "#282840"
+
+                                RowLayout {
+                                    anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+                                    spacing: 4
+                                    Text { text: "#"; color: colors.textSecondary || "#94a3b8"; font.pixelSize: 11; font.bold: true; Layout.preferredWidth: 50 }
+                                    Text { text: tr("col_time"); color: colors.textSecondary || "#94a3b8"; font.pixelSize: 11; font.bold: true; Layout.preferredWidth: 110 }
+                                    Text { text: "dT"; color: colors.textSecondary || "#94a3b8"; font.pixelSize: 11; font.bold: true; Layout.preferredWidth: 80 }
+                                    Text { text: "Msg"; color: colors.textSecondary || "#94a3b8"; font.pixelSize: 11; font.bold: true; Layout.preferredWidth: 120 }
+                                    Text { text: tr("data_words"); color: colors.textSecondary || "#94a3b8"; font.pixelSize: 11; font.bold: true; Layout.fillWidth: true }
+                                }
+                            }
+
+                            // Table body
+                            ListView {
+                                id: tableListView1553
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                model: tableModel1553
+                                clip: true
+                                boundsBehavior: Flickable.StopAtBounds
+
+                                delegate: Rectangle {
+                                    width: tableListView1553.width
+                                    height: 30
+                                    color: index % 2 === 0 ? "transparent" : (colors.surface || "#282840") + "40"
+
+                                    RowLayout {
+                                        anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+                                        spacing: 4
+                                        Text { text: model.record.toString(); color: colors.accent || "#06b6d4"; font.pixelSize: 11; font.family: "Consolas"; Layout.preferredWidth: 50 }
+                                        Text { text: model.time_str; color: colors.text || "#e2e8f0"; font.pixelSize: 11; font.family: "Consolas"; Layout.preferredWidth: 110 }
+                                        Text { text: model.dt_str; color: colors.textSecondary || "#94a3b8"; font.pixelSize: 11; font.family: "Consolas"; Layout.preferredWidth: 80 }
+                                        Text { text: model.msg; color: colors.text || "#e2e8f0"; font.pixelSize: 11; Layout.preferredWidth: 120; elide: Text.ElideRight }
+                                        Text { text: model.words; color: colors.accent || "#06b6d4"; font.pixelSize: 11; font.family: "Consolas"; Layout.fillWidth: true; elide: Text.ElideRight }
+                                    }
+                                }
+
+                                ScrollBar.vertical: ScrollBar {
+                                    policy: ScrollBar.AsNeeded
+                                    contentItem: Rectangle { implicitWidth: 4; radius: 2; color: colors.textSecondary || "#94a3b8"; opacity: 0.4 }
+                                }
+
+                                // Lazy-load next page when scrolling near bottom
+                                onAtYEndChanged: {
+                                    if (atYEnd && tableModel1553.count > 0) {
+                                        bus1553Container.tablePage1553++
+                                        var rows = graphManager.get1553TablePage(panel.graphId, bus1553Container.tablePage1553, 100)
+                                        for (var r = 0; r < rows.length; r++) {
+                                            tableModel1553.append(rows[r])
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Page info bar
+                            Rectangle {
+                                Layout.fillWidth: true
+                                height: 28; radius: 4
+                                color: colors.surface || "#282840"
+
+                                RowLayout {
+                                    anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+                                    Text {
+                                        text: tr("showing_records").replace("{count}", tableModel1553.count).replace("{total}",
+                                            panel.analysisData ? panel.analysisData.total_records : 0)
+                                        color: colors.textSecondary || "#94a3b8"
+                                        font.pixelSize: 11
+                                        Layout.fillWidth: true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -2141,6 +2610,115 @@ ApplicationWindow {
         contentItem: ColumnLayout {
             spacing: 16
 
+            // ── Quick-pick from logs folder ──
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                visible: availableFilesModel.count > 0
+                Row {
+                    spacing: 6
+                    Image {
+                        source: iconSource("fa5s.folder", colors.textSecondary || "#94a3b8", 12)
+                        sourceSize: Qt.size(12, 12); smooth: true
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Text {
+                        text: tr("available_logs")
+                        color: colors.textSecondary || "#94a3b8"
+                        font.pixelSize: 12
+                    }
+                }
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(availableFilesListView.contentHeight + 4, 150)
+                    radius: 8
+                    color: colors.background || "#1e1e2e"
+                    clip: true
+
+                    ListView {
+                        id: availableFilesListView
+                        anchors.fill: parent
+                        anchors.margins: 2
+                        model: ListModel { id: availableFilesModel }
+                        spacing: 1
+
+                        delegate: Rectangle {
+                            width: availableFilesListView.width
+                            height: 34
+                            radius: 6
+                            color: fileItemMouse.containsMouse ? (colors.hover || "#334155") : "transparent"
+                            opacity: model.used ? 0.4 : 1.0
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10; anchors.rightMargin: 10
+                                spacing: 6
+                                Image {
+                                    source: iconSource("fa5s.file-csv", model.used ? (colors.textSecondary || "#94a3b8") : (colors.accent || "#06b6d4"), 12)
+                                    sourceSize: Qt.size(12, 12); smooth: true
+                                }
+                                Text {
+                                    text: model.name
+                                    color: colors.text || "#e2e8f0"
+                                    font.pixelSize: 12
+                                    elide: Text.ElideMiddle
+                                    Layout.fillWidth: true
+                                }
+                                Text {
+                                    visible: model.used
+                                    text: tr("already_added")
+                                    color: colors.textSecondary || "#94a3b8"
+                                    font.pixelSize: 10
+                                    font.italic: true
+                                }
+                            }
+
+                            MouseArea {
+                                id: fileItemMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    logFileField.text = model.path
+                                    // Auto-fill name from filename (without extension)
+                                    if (graphNameField.text.trim() === "") {
+                                        var fname = model.name
+                                        var dotIdx = fname.lastIndexOf(".")
+                                        graphNameField.text = dotIdx > 0 ? fname.substring(0, dotIdx) : fname
+                                    }
+                                    // Check for multi-column
+                                    selectedColumns = []
+                                    if (graphManager) {
+                                        // Skip column selector for 1553 logs
+                                        if (graphManager.is1553File(model.path)) {
+                                            // 1553 files go straight to analysis view, no column selector
+                                        } else {
+                                            var cols = graphManager.getLogColumns(model.path)
+                                            if (cols.length > 0) {
+                                                pendingColumns = cols
+                                                columnSelectorModel.clear()
+                                                for (var i = 0; i < cols.length; i++) {
+                                                    var label = cols[i].name
+                                                    if (cols[i].unit) label += " (" + cols[i].unit + ")"
+                                                    columnSelectorModel.append({ colIndex: cols[i].index, colName: cols[i].name, colUnit: cols[i].unit, colLabel: label, selected: false })
+                                                }
+                                                columnSelectorDialog.open()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        ScrollBar.vertical: ScrollBar {
+                            policy: availableFilesListView.contentHeight > availableFilesListView.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
+                            contentItem: Rectangle { implicitWidth: 4; radius: 2; color: colors.textSecondary || "#94a3b8"; opacity: 0.5 }
+                        }
+                    }
+                }
+            }
+
+            // ── Graph name ──
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 6
@@ -2228,13 +2806,26 @@ ApplicationWindow {
             }
         }
 
+        onOpened: {
+            // Refresh available log files list
+            if (graphManager) {
+                availableFilesModel.clear()
+                var files = graphManager.getAvailableLogFiles()
+                for (var i = 0; i < files.length; i++) {
+                    availableFilesModel.append(files[i])
+                }
+            }
+        }
+
         onAccepted: {
             var name = graphNameField.text.trim()
             var logFile = logFileField.text.trim()
             if (name && logFile) {
                 var gid
-                if (selectedColumn >= 0) {
-                    gid = graphManager.addGraphWithColumn(name, logFile, selectedColumn)
+                if (selectedColumns.length > 1) {
+                    gid = graphManager.addGraphWithColumns(name, logFile, JSON.stringify(selectedColumns))
+                } else if (selectedColumns.length === 1) {
+                    gid = graphManager.addGraphWithColumn(name, logFile, selectedColumns[0])
                 } else {
                     gid = graphManager.addGraph(name, logFile)
                 }
@@ -2242,7 +2833,7 @@ ApplicationWindow {
             }
             graphNameField.text = ""
             logFileField.text = ""
-            selectedColumn = -1
+            selectedColumns = []
         }
 
         onRejected: {
@@ -2267,18 +2858,23 @@ ApplicationWindow {
             logFileField.text = decodedPath
 
             // Check if multi-column instrument CSV
-            selectedColumn = -1
+            selectedColumns = []
             if (graphManager) {
-                var cols = graphManager.getLogColumns(decodedPath)
-                if (cols.length > 0) {
-                    pendingColumns = cols
-                    columnSelectorModel.clear()
-                    for (var i = 0; i < cols.length; i++) {
-                        var label = cols[i].name
-                        if (cols[i].unit) label += " (" + cols[i].unit + ")"
-                        columnSelectorModel.append({ colIndex: cols[i].index, colName: cols[i].name, colUnit: cols[i].unit, colLabel: label })
+                // Skip column selector for 1553 logs
+                if (graphManager.is1553File(decodedPath)) {
+                    // 1553 files go straight to analysis view
+                } else {
+                    var cols = graphManager.getLogColumns(decodedPath)
+                    if (cols.length > 0) {
+                        pendingColumns = cols
+                        columnSelectorModel.clear()
+                        for (var i = 0; i < cols.length; i++) {
+                            var label = cols[i].name
+                            if (cols[i].unit) label += " (" + cols[i].unit + ")"
+                            columnSelectorModel.append({ colIndex: cols[i].index, colName: cols[i].name, colUnit: cols[i].unit, colLabel: label, selected: false })
+                        }
+                        columnSelectorDialog.open()
                     }
-                    columnSelectorDialog.open()
                 }
             }
         }
@@ -2295,7 +2891,7 @@ ApplicationWindow {
         anchors.centerIn: parent
         width: 420
         modal: true
-        standardButtons: Dialog.Cancel
+        standardButtons: Dialog.Cancel | Dialog.Ok
 
         background: Rectangle {
             color: colors.surface || "#282840"
@@ -2353,13 +2949,31 @@ ApplicationWindow {
                         width: columnListView.width
                         height: 42
                         radius: 8
-                        color: colMouseArea.containsMouse ? (colors.hover || "#334155") : "transparent"
+                        color: model.selected ? ((colors.accent || "#06b6d4") + "25") :
+                               colMouseArea.containsMouse ? (colors.hover || "#334155") : "transparent"
+                        border.color: model.selected ? (colors.accent || "#06b6d4") : "transparent"
+                        border.width: model.selected ? 1 : 0
                         Behavior on color { ColorAnimation { duration: 120 } }
 
                         RowLayout {
                             anchors.fill: parent
                             anchors.leftMargin: 12; anchors.rightMargin: 12
                             spacing: 8
+
+                            // Checkmark icon for selected items
+                            Image {
+                                visible: model.selected
+                                source: iconSource("fa5s.check", colors.accent || "#06b6d4", 14)
+                                sourceSize: Qt.size(14, 14); smooth: true
+                            }
+                            Rectangle {
+                                visible: !model.selected
+                                width: 14; height: 14; radius: 3
+                                color: "transparent"
+                                border.color: colors.textSecondary || "#94a3b8"
+                                border.width: 1
+                            }
+
                             Text {
                                 text: model.colName
                                 color: colors.text || "#e2e8f0"
@@ -2390,15 +3004,16 @@ ApplicationWindow {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                selectedColumn = model.colIndex
-                                // Auto-fill name field if empty
-                                if (graphNameField.text.trim() === "") {
-                                    var label = model.colName
-                                    if (model.colUnit) label += " (" + model.colUnit + ")"
-                                    graphNameField.text = label
+                            onClicked: function(mouse) {
+                                if (mouse.modifiers & Qt.ControlModifier) {
+                                    // Ctrl+Click: toggle this column
+                                    columnSelectorModel.setProperty(index, "selected", !model.selected)
+                                } else {
+                                    // Normal click: select only this column
+                                    for (var j = 0; j < columnSelectorModel.count; j++) {
+                                        columnSelectorModel.setProperty(j, "selected", j === index)
+                                    }
                                 }
-                                columnSelectorDialog.close()
                             }
                         }
                     }
@@ -2415,8 +3030,31 @@ ApplicationWindow {
             }
         }
 
+        onAccepted: {
+            // Collect selected column indices
+            var cols = []
+            for (var i = 0; i < columnSelectorModel.count; i++) {
+                if (columnSelectorModel.get(i).selected) {
+                    cols.push(columnSelectorModel.get(i).colIndex)
+                }
+            }
+            selectedColumns = cols
+            // Auto-fill name from selected columns
+            if (graphNameField.text.trim() === "" || cols.length > 0) {
+                var names = []
+                for (var j = 0; j < columnSelectorModel.count; j++) {
+                    if (columnSelectorModel.get(j).selected) {
+                        names.push(columnSelectorModel.get(j).colName)
+                    }
+                }
+                if (names.length > 0) {
+                    graphNameField.text = names.join(" + ")
+                }
+            }
+        }
+
         onRejected: {
-            selectedColumn = -1
+            selectedColumns = []
         }
     }
 
