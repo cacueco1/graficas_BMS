@@ -492,25 +492,27 @@ class GraphManager(QObject):
 
     def _find_header_row(self, filepath: str):
         """Find the header row in an instrument CSV.
-        Returns (header_line_index, headers_list) or (None, None)."""
+        Returns (header_line_index, headers_list, separator) or (None, None, None).
+        Detects tab or semicolon separators automatically."""
         try:
             with open(filepath, "r", encoding="utf-8") as f:
                 for i, line in enumerate(f):
                     line = line.strip()
                     if not line:
                         continue
-                    cols = line.split("\t")
-                    # Header row heuristic: has 'Time' or 'Scan' as one of the first columns
-                    lower_cols = [c.strip().lower() for c in cols[:3]]
-                    if len(cols) >= 3 and ("time" in lower_cols or "timestamp" in lower_cols):
-                        return i, [c.strip() for c in cols]
+                    # Try tab first, then semicolon
+                    for sep in ["\t", ";"]:
+                        cols = line.split(sep)
+                        lower_cols = [c.strip().lower() for c in cols]
+                        if len(cols) >= 3 and ("time" in lower_cols or "timestamp" in lower_cols):
+                            return i, [c.strip() for c in cols], sep
         except Exception:
             pass
-        return None, None
+        return None, None, None
 
     def _parse_timestamp(self, ts_str: str) -> float:
         """Parse instrument timestamp to seconds from epoch.
-        Handles formats like '7/14/2025 09:43:10:178'."""
+        Handles formats like '7/14/2025 09:43:10:178' and '11.03.2025 12:27:37.833'."""
         ts_str = ts_str.strip()
         # Handle milliseconds separated by last colon
         # Convert '7/14/2025 09:43:10:178' → '7/14/2025 09:43:10.178'
@@ -519,6 +521,8 @@ class GraphManager(QObject):
             ts_str = parts[0] + "." + parts[1]
 
         for fmt in [
+            "%d.%m.%Y %H:%M:%S.%f",
+            "%d.%m.%Y %H:%M:%S",
             "%m/%d/%Y %H:%M:%S.%f",
             "%m/%d/%Y %H:%M:%S",
             "%Y-%m-%d %H:%M:%S.%f",
@@ -533,6 +537,15 @@ class GraphManager(QObject):
                 continue
         return float("nan")
 
+    @staticmethod
+    def _parse_european_float(val: str) -> float:
+        """Parse a float that may use European decimal comma (e.g. '25,60' → 25.60)."""
+        val = val.strip()
+        # European: comma as decimal, no dot thousands → replace comma with dot
+        if "," in val and "." not in val:
+            val = val.replace(",", ".")
+        return float(val)
+
     def _load_multicol_data(self, filepath: str, columns):
         """Load data from a multi-column instrument CSV.
         columns can be a single int or a list of ints.
@@ -542,9 +555,12 @@ class GraphManager(QObject):
         if isinstance(columns, int):
             columns = [columns]
 
-        header_idx, headers = self._find_header_row(filepath)
+        header_idx, headers, sep = self._find_header_row(filepath)
         if header_idx is None:
             return {"x": [], "y": [], "series": [], "error": "Could not find header row"}
+
+        # Detect the first header line text to skip repeated headers
+        header_line_start = headers[0].lower()
 
         # Find the Time column index
         time_col = -1
@@ -569,7 +585,10 @@ class GraphManager(QObject):
                     line = line.strip()
                     if not line:
                         continue
-                    cols = line.split("\t")
+                    # Skip repeated header lines within the file
+                    if line.lower().startswith(header_line_start):
+                        continue
+                    cols = line.split(sep)
                     if len(cols) <= max_col:
                         continue
                     try:
@@ -579,8 +598,12 @@ class GraphManager(QObject):
                     values = []
                     skip = False
                     for c in columns:
+                        raw = cols[c].strip()
+                        if raw.upper() in ("N/A", "", "-"):
+                            skip = True
+                            break
                         try:
-                            values.append(float(cols[c].strip()))
+                            values.append(self._parse_european_float(raw))
                         except (ValueError, IndexError):
                             skip = True
                             break
@@ -620,15 +643,47 @@ class GraphManager(QObject):
         if self._is_1553_log(filepath):
             return self._get_1553_columns(filepath)
 
-        header_idx, headers = self._find_header_row(filepath)
+        header_idx, headers, sep = self._find_header_row(filepath)
         if header_idx is None or len(headers) < 3:
             return []
+
+        # Sample a few data rows to determine which columns are numeric
+        numeric_cols = set(range(len(headers)))
+        try:
+            with open(filepath, "r", encoding="utf-8") as f:
+                sampled = 0
+                for idx, line in enumerate(f):
+                    if idx <= header_idx:
+                        continue
+                    line = line.strip()
+                    if not line or line.lower().startswith(headers[0].lower()):
+                        continue  # skip empty and repeated headers
+                    cols = line.split(sep)
+                    for ci in list(numeric_cols):
+                        if ci >= len(cols):
+                            numeric_cols.discard(ci)
+                            continue
+                        raw = cols[ci].strip().upper()
+                        if raw in ("N/A", "", "-"):
+                            continue  # inconclusive, keep
+                        try:
+                            self._parse_european_float(raw)
+                        except ValueError:
+                            numeric_cols.discard(ci)
+                    sampled += 1
+                    if sampled >= 5:
+                        break
+        except Exception:
+            pass
 
         columns = []
         for ci, h in enumerate(headers):
             hl = h.lower()
             # Skip non-data columns
             if hl in ("scan", "time", "timestamp", "") or hl.startswith("alarm"):
+                continue
+            # Skip columns that aren't numeric
+            if ci not in numeric_cols:
                 continue
             # Extract name and unit from patterns like '1003 <Plate Temp> (C)'
             m = re.match(r'.*<(.+?)>\s*\((.+?)\)', h)
@@ -665,7 +720,7 @@ class GraphManager(QObject):
         # Multi-column mode: extract units from column headers
         if columns or column >= 0:
             col_list = columns if columns else [column]
-            header_idx, headers = self._find_header_row(log_file)
+            header_idx, headers, _sep = self._find_header_row(log_file)
             if headers:
                 # For y_unit, join all unique units
                 units = []
