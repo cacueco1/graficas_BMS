@@ -1,5 +1,11 @@
 {
     "language": "es",
     "theme": "dark",
-    "graphs": []
+    "graphs": [
+        "temp0001",
+        "vibr0002",
+        "curr0005",
+        "tank0006"
+    ],
+    "accentColor": "#f59e0b"
 }

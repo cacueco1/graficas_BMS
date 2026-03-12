@@ -22,7 +22,8 @@ from src.managers.settings_manager import SettingsManager
 from src.managers.graph_manager import GraphManager
 from src.managers.theme_manager import ThemeManager
 from src.managers.translation_manager import TranslationManager
-from src.graph_widget_provider import GraphWidgetProvider
+from src.graph_widget_provider import GraphWidgetProvider, GraphImageProvider
+from src.icon_provider import IconProvider
 
 
 def main():
@@ -42,6 +43,14 @@ def main():
     graph_widget_provider = GraphWidgetProvider(graph_mgr)
 
     engine = QQmlApplicationEngine()
+
+    # Register QtAwesome icon provider
+    icon_provider = IconProvider()
+    engine.addImageProvider("icons", icon_provider)
+
+    # Register graph image provider
+    graph_image_provider = GraphImageProvider(graph_mgr)
+    engine.addImageProvider("graphs", graph_image_provider)
 
     # Expose to QML
     ctx = engine.rootContext()

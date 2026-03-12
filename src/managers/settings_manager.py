@@ -10,6 +10,7 @@ class SettingsManager(QObject):
     languageChanged = Signal()
     themeChanged = Signal()
     graphsChanged = Signal()
+    accentColorChanged = Signal()
 
     def __init__(self, data_dir: str, parent=None):
         super().__init__(parent)
@@ -83,3 +84,17 @@ class SettingsManager(QObject):
             self.graphsChanged.emit()
 
     graphs = Property("QVariantList", getGraphs, notify=graphsChanged)
+
+    # --- Accent color ---
+    @Slot(result=str)
+    def getAccentColor(self):
+        return self._data.get("accentColor", "#7c3aed")
+
+    @Slot(str)
+    def setAccentColor(self, color: str):
+        if self._data.get("accentColor") != color:
+            self._data["accentColor"] = color
+            self._save()
+            self.accentColorChanged.emit()
+
+    accentColor = Property(str, getAccentColor, setAccentColor, notify=accentColorChanged)

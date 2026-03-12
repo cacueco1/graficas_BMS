@@ -41,6 +41,14 @@ THEMES = {
 }
 
 
+# Lighter variants for each accent
+_PRIMARY_LIGHT = {
+    "#7c3aed": "#a78bfa", "#3b82f6": "#93bbfd", "#06b6d4": "#67e8f9",
+    "#10b981": "#6ee7b7", "#ef4444": "#fca5a5", "#ec4899": "#f9a8d4",
+    "#f59e0b": "#fcd34d", "#6366f1": "#a5b4fc",
+}
+
+
 class ThemeManager(QObject):
     themeChanged = Signal()
 
@@ -48,6 +56,7 @@ class ThemeManager(QObject):
         super().__init__(parent)
         self._settings = settings
         self._settings.themeChanged.connect(self.themeChanged.emit)
+        self._settings.accentColorChanged.connect(self.themeChanged.emit)
 
     @Slot(result=str)
     def currentTheme(self):
@@ -72,4 +81,8 @@ class ThemeManager(QObject):
     @Slot(result="QVariantMap")
     def colors(self):
         theme = self._settings.getTheme()
-        return THEMES.get(theme, THEMES["dark"])
+        base = dict(THEMES.get(theme, THEMES["dark"]))
+        accent = self._settings.getAccentColor()
+        base["primary"] = accent
+        base["primaryLight"] = _PRIMARY_LIGHT.get(accent, accent)
+        return base
