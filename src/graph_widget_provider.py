@@ -20,6 +20,10 @@ from src.managers.graph_manager import GraphManager
 # Distinct line colors for combined graphs
 COMBINE_COLORS = ["#06b6d4", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#ec4899"]
 
+# Cached plot-area margins (fractions 0-1) keyed by graph_ids string.
+# Written by GraphImageProvider.requestPixmap, read by GraphWidgetProvider.getPlotMargins.
+_plot_margins: dict[str, dict[str, float]] = {}
+
 # Graph types
 GRAPH_TYPES = [
     "line",         # default: solid line
@@ -168,11 +172,26 @@ def _render_plot(graph_manager, graph_ids, bg_color, grid_color,
         pw.setYRange(ymin, ymax, padding=0)
 
     pw.resize(w, h)
+    QGuiApplication.processEvents()          # ensure layout is computed
 
     exporter = ImageExporter(pw.plotItem)
     exporter.parameters()["width"] = w
     img: QImage = exporter.export(toBytes=True)
-    return QPixmap.fromImage(img), pw
+
+    # ── Extract actual plot-area margins (fractions of image) ──
+    pi_rect = pw.plotItem.sceneBoundingRect()
+    vb_rect = pw.plotItem.getViewBox().sceneBoundingRect()
+    if pi_rect.width() > 0 and pi_rect.height() > 0:
+        margins = {
+            "left":   (vb_rect.left()   - pi_rect.left()) / pi_rect.width(),
+            "right":  (vb_rect.right()  - pi_rect.left()) / pi_rect.width(),
+            "top":    (vb_rect.top()    - pi_rect.top())  / pi_rect.height(),
+            "bottom": (vb_rect.bottom() - pi_rect.top())  / pi_rect.height(),
+        }
+    else:
+        margins = {"left": 0.10, "right": 0.95, "top": 0.08, "bottom": 0.88}
+
+    return QPixmap.fromImage(img), pw, margins
 
 
 class GraphImageProvider(QQuickImageProvider):
@@ -225,13 +244,14 @@ class GraphImageProvider(QQuickImageProvider):
             h = max(300, int(w * 0.625))
 
         try:
-            pixmap, _ = _render_plot(
+            pixmap, _, margins = _render_plot(
                 self._graph_manager, graph_ids,
                 bg_color, grid_color, line_color, text_color, title, w, h,
                 graph_type=graph_type,
                 xmin=xmin, xmax=xmax, ymin=ymin, ymax=ymax,
                 x_label=x_label, y_label=y_label
             )
+            _plot_margins[graph_ids_str] = margins
             return pixmap
         except Exception as e:
             print(f"[GraphProvider] RENDER ERROR: {e}")
@@ -244,6 +264,15 @@ class GraphWidgetProvider(QObject):
     def __init__(self, graph_manager: GraphManager, parent=None):
         super().__init__(parent)
         self._graph_manager = graph_manager
+
+    # ── Plot-area margins (computed during last render) ──
+    @Slot(str, result=str)
+    def getPlotMargins(self, graph_ids_str: str) -> str:
+        """Return JSON {left, right, top, bottom} fractions of image."""
+        m = _plot_margins.get(graph_ids_str)
+        if m:
+            return json.dumps(m)
+        return json.dumps({"left": 0.10, "right": 0.95, "top": 0.08, "bottom": 0.88})
 
     # ── Data range (for zoom reset) ──
     @Slot(str, result=str)
@@ -368,7 +397,7 @@ class GraphWidgetProvider(QObject):
                        text_color: str, title: str) -> str:
         """Export graph as PNG. Returns '' on success or error message."""
         try:
-            pixmap, _ = _render_plot(
+            pixmap, _, _m = _render_plot(
                 self._graph_manager, graph_id,
                 bg_color, grid_color, line_color, text_color, title
             )
@@ -408,7 +437,7 @@ class GraphWidgetProvider(QObject):
                              text_color: str, title: str):
         """Copy graph image to system clipboard."""
         try:
-            pixmap, _ = _render_plot(
+            pixmap, _, _m = _render_plot(
                 self._graph_manager, graph_id,
                 bg_color, grid_color, line_color, text_color, title
             )

@@ -637,6 +637,7 @@ ApplicationWindow {
 
             // ── Dynamic Graph Grid (configurable layout) ──
             Item {
+                id: graphGridContainer
                 anchors.fill: parent
                 anchors.margins: 16
                 visible: fullscreenGraphId === "" && selectedGraphIds.length > 0 && selectionVersion >= 0
@@ -712,7 +713,7 @@ ApplicationWindow {
                         required property string modelData
                         required property int index
 
-                        property var geo: slotGeometry(selectedGraphIds.length, index)
+                        property var geo: graphGridContainer.slotGeometry(selectedGraphIds.length, index)
                         property real gap: 12
 
                         // Margin logic: half-gap on edges touching neighbors
@@ -1299,11 +1300,26 @@ ApplicationWindow {
                         cache: false
                         property int cacheBust: 0
 
-                        // Approximate plot area margins inside image (pyqtgraph defaults roughly)
-                        readonly property real plotLeft: 0.10
-                        readonly property real plotRight: 0.95
-                        readonly property real plotTop: 0.08
-                        readonly property real plotBottom: 0.88
+                        // Plot area margins (updated dynamically after each render)
+                        property real plotLeft: 0.10
+                        property real plotRight: 0.95
+                        property real plotTop: 0.08
+                        property real plotBottom: 0.88
+
+                        onStatusChanged: {
+                            if (status === Image.Ready && graphWidgetProvider) {
+                                var ids = panel.combineIds || panel.graphId
+                                if (ids === "") return
+                                var m = graphWidgetProvider.getPlotMargins(ids)
+                                if (m !== "") {
+                                    var mg = JSON.parse(m)
+                                    plotLeft   = mg.left
+                                    plotRight  = mg.right
+                                    plotTop    = mg.top
+                                    plotBottom = mg.bottom
+                                }
+                            }
+                        }
 
                         function buildSource() {
                             if (!graphManager || panel.graphId === "") return ""
@@ -1371,6 +1387,17 @@ ApplicationWindow {
                         property real tooltipX: 0
                         property real tooltipY: 0
                         property string tooltipText: ""
+                        // Data values for axis labels
+                        property string dataXText: ""
+                        property string dataYText: ""
+                        // Image offset due to PreserveAspectFit
+                        property real imgOffX: (panelGraphImage.width  - panelGraphImage.paintedWidth)  / 2
+                        property real imgOffY: (panelGraphImage.height - panelGraphImage.paintedHeight) / 2
+                        // Plot-area pixel bounds (for crosshair lines)
+                        property real plotPxLeft:   imgOffX + panelGraphImage.plotLeft   * panelGraphImage.paintedWidth
+                        property real plotPxRight:  imgOffX + panelGraphImage.plotRight  * panelGraphImage.paintedWidth
+                        property real plotPxTop:    imgOffY + panelGraphImage.plotTop    * panelGraphImage.paintedHeight
+                        property real plotPxBottom: imgOffY + panelGraphImage.plotBottom * panelGraphImage.paintedHeight
 
                         // Pan state (middle-button drag)
                         property bool panning: false
@@ -1414,9 +1441,11 @@ ApplicationWindow {
                             var xRange = panel.zoomXMax - panel.zoomXMin
                             var yRange = panel.zoomYMax - panel.zoomYMin
 
-                            // Zoom centered on mouse position
-                            var normX = (mouseX / width)
-                            var normY = (mouseY / height)
+                            // Zoom centered on mouse position (account for PreserveAspectFit offset)
+                            var pw = panelGraphImage.paintedWidth  || 1
+                            var ph = panelGraphImage.paintedHeight || 1
+                            var normX = (mouseX - imgOffX) / pw
+                            var normY = (mouseY - imgOffY) / ph
                             // Map to plot area
                             var plotNormX = (normX - panelGraphImage.plotLeft) / (panelGraphImage.plotRight - panelGraphImage.plotLeft)
                             var plotNormY = (normY - panelGraphImage.plotTop) / (panelGraphImage.plotBottom - panelGraphImage.plotTop)
@@ -1445,8 +1474,8 @@ ApplicationWindow {
                                 panLastX = mouse.x
                                 panLastY = mouse.y
 
-                                var plotW = (panelGraphImage.plotRight - panelGraphImage.plotLeft) * width
-                                var plotH = (panelGraphImage.plotBottom - panelGraphImage.plotTop) * height
+                                var plotW = (panelGraphImage.plotRight - panelGraphImage.plotLeft) * (panelGraphImage.paintedWidth || 1)
+                                var plotH = (panelGraphImage.plotBottom - panelGraphImage.plotTop) * (panelGraphImage.paintedHeight || 1)
                                 if (plotW <= 0 || plotH <= 0) return
 
                                 var xRange = panel.zoomXMax - panel.zoomXMin
@@ -1471,8 +1500,10 @@ ApplicationWindow {
                                 return
                             }
                             // Only show tooltip inside approximate plot area
-                            var normX = mouse.x / width
-                            var normY = mouse.y / height
+                            var pw = panelGraphImage.paintedWidth  || 1
+                            var ph = panelGraphImage.paintedHeight || 1
+                            var normX = (mouse.x - imgOffX) / pw
+                            var normY = (mouse.y - imgOffY) / ph
                             if (normX < panelGraphImage.plotLeft || normX > panelGraphImage.plotRight ||
                                 normY < panelGraphImage.plotTop || normY > panelGraphImage.plotBottom) {
                                 tooltipVisible = false
@@ -1489,13 +1520,15 @@ ApplicationWindow {
                             if (result === "") { tooltipVisible = false; return }
                             var pt = JSON.parse(result)
                             // Position tooltip at the data point's screen location
-                            var screenX = panelGraphImage.plotLeft + pt.px * (panelGraphImage.plotRight - panelGraphImage.plotLeft)
-                            var screenY = panelGraphImage.plotTop + pt.py * (panelGraphImage.plotBottom - panelGraphImage.plotTop)
-                            tooltipX = screenX * width
-                            tooltipY = screenY * height
+                            var screenFracX = panelGraphImage.plotLeft + pt.px * (panelGraphImage.plotRight - panelGraphImage.plotLeft)
+                            var screenFracY = panelGraphImage.plotTop + pt.py * (panelGraphImage.plotBottom - panelGraphImage.plotTop)
+                            tooltipX = imgOffX + screenFracX * pw
+                            tooltipY = imgOffY + screenFracY * ph
                             var xLabel = panel.xUnit || "X"
                             var yLabel = panel.yUnit || "Y"
-                            tooltipText = xLabel + ": " + pt.x + "\n" + yLabel + ": " + pt.y
+                            dataXText = xLabel + ": " + pt.x
+                            dataYText = yLabel + ": " + pt.y
+                            tooltipText = dataXText + "\n" + dataYText
                             tooltipVisible = true
                         }
 
@@ -1508,40 +1541,161 @@ ApplicationWindow {
                         }
                     }
 
-                    // ── Tooltip popup ──
+                    // ── CROSSHAIR SYSTEM ──
+                    // Vertical crosshair line
                     Rectangle {
-                        id: tooltipBubble
                         visible: graphMouseArea.tooltipVisible
-                        x: Math.min(graphMouseArea.tooltipX + 12, graphContainer.width - width - 8)
-                        y: Math.max(graphMouseArea.tooltipY - height - 8, 4)
-                        width: tooltipContent.implicitWidth + 16
-                        height: tooltipContent.implicitHeight + 12
-                        radius: 6
-                        color: Qt.rgba(0, 0, 0, 0.85)
-                        border.color: colors.accent || "#06b6d4"
-                        border.width: 1
-                        z: 10
+                        x: graphMouseArea.tooltipX
+                        y: graphMouseArea.plotPxTop
+                        width: 1
+                        height: graphMouseArea.plotPxBottom - graphMouseArea.plotPxTop
+                        color: colors.accent || "#06b6d4"
+                        opacity: 0.55
+                        z: 9
+                    }
+                    // Horizontal crosshair line
+                    Rectangle {
+                        visible: graphMouseArea.tooltipVisible
+                        x: graphMouseArea.plotPxLeft
+                        y: graphMouseArea.tooltipY
+                        width: graphMouseArea.plotPxRight - graphMouseArea.plotPxLeft
+                        height: 1
+                        color: colors.accent || "#06b6d4"
+                        opacity: 0.55
+                        z: 9
+                    }
+
+                    // ── X-axis label (bottom of plot) ──
+                    Rectangle {
+                        visible: graphMouseArea.tooltipVisible
+                        x: graphMouseArea.tooltipX - width / 2
+                        y: graphMouseArea.plotPxBottom + 2
+                        width: xAxisLabel.implicitWidth + 12
+                        height: xAxisLabel.implicitHeight + 6
+                        radius: 4
+                        color: colors.accent || "#06b6d4"
+                        z: 11
 
                         Text {
-                            id: tooltipContent
+                            id: xAxisLabel
                             anchors.centerIn: parent
-                            text: graphMouseArea.tooltipText
+                            text: graphMouseArea.dataXText
                             color: "#ffffff"
-                            font.pixelSize: 12
+                            font.pixelSize: 10
                             font.family: "Consolas"
+                            font.bold: true
                         }
                     }
 
-                    // ── Crosshair dot at nearest point ──
+                    // ── Y-axis label (left of plot) ──
                     Rectangle {
                         visible: graphMouseArea.tooltipVisible
-                        width: 8; height: 8; radius: 4
-                        x: graphMouseArea.tooltipX - 4
-                        y: graphMouseArea.tooltipY - 4
+                        x: Math.max(2, graphMouseArea.plotPxLeft - width - 2)
+                        y: graphMouseArea.tooltipY - height / 2
+                        width: yAxisLabel.implicitWidth + 12
+                        height: yAxisLabel.implicitHeight + 6
+                        radius: 4
+                        color: colors.accent || "#06b6d4"
+                        z: 11
+
+                        Text {
+                            id: yAxisLabel
+                            anchors.centerIn: parent
+                            text: graphMouseArea.dataYText
+                            color: "#ffffff"
+                            font.pixelSize: 10
+                            font.family: "Consolas"
+                            font.bold: true
+                        }
+                    }
+
+                    // ── Snap point outer glow ──
+                    Rectangle {
+                        visible: graphMouseArea.tooltipVisible
+                        width: 18; height: 18; radius: 9
+                        x: graphMouseArea.tooltipX - 9
+                        y: graphMouseArea.tooltipY - 9
+                        color: "transparent"
+                        border.color: colors.accent || "#06b6d4"
+                        border.width: 2
+                        opacity: 0.4
+                        z: 10
+                    }
+                    // ── Snap point inner dot ──
+                    Rectangle {
+                        visible: graphMouseArea.tooltipVisible
+                        width: 10; height: 10; radius: 5
+                        x: graphMouseArea.tooltipX - 5
+                        y: graphMouseArea.tooltipY - 5
                         color: colors.accent || "#06b6d4"
                         border.color: "#ffffff"
                         border.width: 1.5
                         z: 10
+                    }
+
+                    // ── Tooltip popup (top-right of crosshair) ──
+                    Rectangle {
+                        id: tooltipBubble
+                        visible: graphMouseArea.tooltipVisible
+                        x: {
+                            var tx = graphMouseArea.tooltipX + 16
+                            if (tx + width > panelGraphImage.width - 8)
+                                tx = graphMouseArea.tooltipX - width - 16
+                            return tx
+                        }
+                        y: {
+                            var ty = graphMouseArea.tooltipY - height - 12
+                            if (ty < 4)
+                                ty = graphMouseArea.tooltipY + 16
+                            return ty
+                        }
+                        width: tooltipContent.implicitWidth + 20
+                        height: tooltipContent.implicitHeight + 14
+                        radius: 8
+                        color: Qt.rgba(0.05, 0.07, 0.12, 0.92)
+                        border.color: colors.accent || "#06b6d4"
+                        border.width: 1
+                        z: 12
+
+                        Column {
+                            id: tooltipContent
+                            anchors.centerIn: parent
+                            spacing: 2
+
+                            Row {
+                                spacing: 6
+                                Rectangle {
+                                    width: 3; height: ttxText.implicitHeight
+                                    radius: 1.5
+                                    color: colors.accent || "#06b6d4"
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                                Text {
+                                    id: ttxText
+                                    text: graphMouseArea.dataXText
+                                    color: "#e2e8f0"
+                                    font.pixelSize: 12
+                                    font.family: "Consolas"
+                                }
+                            }
+                            Row {
+                                spacing: 6
+                                Rectangle {
+                                    width: 3; height: ttyText.implicitHeight
+                                    radius: 1.5
+                                    color: colors.primary || "#7c3aed"
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                                Text {
+                                    id: ttyText
+                                    text: graphMouseArea.dataYText
+                                    color: "#e2e8f0"
+                                    font.pixelSize: 12
+                                    font.family: "Consolas"
+                                    font.bold: true
+                                }
+                            }
+                        }
                     }
 
                     // ═══════════════════════════════════════
