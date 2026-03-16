@@ -1,14 +1,24 @@
 # -*- coding: utf-8 -*-
 """
-Graph Viewer Application - Main Entry Point
+GRAPS_LOGS_BMS - Graph Viewer Application
 Modern application with QML UI, PyQtGraph, i18n, and theming.
 """
 
 import sys
 import os
 
-# Ensure src is in path
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+# When frozen by PyInstaller:
+#   _MEIPASS  = temp dir with bundled resources (src/, etc.)
+#   EXE_DIR   = folder where the .exe lives  (logs/ and data/ live here)
+# When running from source:
+#   both point to the project root.
+if getattr(sys, "frozen", False):
+    BASE_DIR = sys._MEIPASS                          # bundled resources
+    EXE_DIR = os.path.dirname(sys.executable)        # .exe location
+else:
+    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+    EXE_DIR = BASE_DIR
+
 sys.path.insert(0, BASE_DIR)
 
 # Set QML style before creating QApplication
@@ -28,13 +38,13 @@ from src.icon_provider import IconProvider
 
 def main():
     QCoreApplication.setOrganizationName("GraphViewer")
-    QCoreApplication.setApplicationName("Graph Viewer")
+    QCoreApplication.setApplicationName("GRAPS_LOGS_BMS")
 
     app = QApplication(sys.argv)
 
-    # Initialize managers
-    data_dir = os.path.join(BASE_DIR, "data")
-    logs_dir = os.path.join(BASE_DIR, "logs")
+    # data/ and logs/ live next to the .exe so users can access logs
+    data_dir = os.path.join(EXE_DIR, "data")
+    logs_dir = os.path.join(EXE_DIR, "logs")
 
     settings_mgr = SettingsManager(data_dir)
     theme_mgr = ThemeManager(settings_mgr)

@@ -11,6 +11,7 @@ class SettingsManager(QObject):
     themeChanged = Signal()
     graphsChanged = Signal()
     accentColorChanged = Signal()
+    layoutChanged = Signal()
 
     def __init__(self, data_dir: str, parent=None):
         super().__init__(parent)
@@ -98,3 +99,43 @@ class SettingsManager(QObject):
             self.accentColorChanged.emit()
 
     accentColor = Property(str, getAccentColor, setAccentColor, notify=accentColorChanged)
+
+    # --- Layout presets ---
+    @Slot(result=str)
+    def getSplit2Layout(self):
+        return self._data.get("split2Layout", "side")
+
+    @Slot(str)
+    def setSplit2Layout(self, layout: str):
+        if self._data.get("split2Layout") != layout:
+            self._data["split2Layout"] = layout
+            self._save()
+            self.layoutChanged.emit()
+
+    split2Layout = Property(str, getSplit2Layout, setSplit2Layout, notify=layoutChanged)
+
+    @Slot(result=str)
+    def getSplit3Layout(self):
+        return self._data.get("split3Layout", "2top1bottom")
+
+    @Slot(str)
+    def setSplit3Layout(self, layout: str):
+        if self._data.get("split3Layout") != layout:
+            self._data["split3Layout"] = layout
+            self._save()
+            self.layoutChanged.emit()
+
+    split3Layout = Property(str, getSplit3Layout, setSplit3Layout, notify=layoutChanged)
+
+    @Slot(result=str)
+    def getSplit4Layout(self):
+        return self._data.get("split4Layout", "grid")
+
+    @Slot(str)
+    def setSplit4Layout(self, layout: str):
+        if self._data.get("split4Layout") != layout:
+            self._data["split4Layout"] = layout
+            self._save()
+            self.layoutChanged.emit()
+
+    split4Layout = Property(str, getSplit4Layout, setSplit4Layout, notify=layoutChanged)

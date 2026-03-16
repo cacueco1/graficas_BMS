@@ -4,7 +4,7 @@
 TRANSLATIONS = {
     "es": {
         # Sidebar
-        "app_title": "Graph Viewer",
+        "app_title": "GRAPS LOGS BMS",
         "graphs": "Gráficas",
         "settings": "Configuración",
         "add_graph": "Añadir Gráfica",
@@ -20,6 +20,22 @@ TRANSLATIONS = {
 
         # Accent color
         "accent_color": "Color de acento",
+
+        # Layout
+        "graph_layout": "Disposición de gráficas",
+        "layout_2_graphs": "2 Gráficas",
+        "layout_3_graphs": "3 Gráficas",
+        "layout_4_graphs": "4 Gráficas",
+        "layout_side": "Lado a lado",
+        "layout_stacked": "Apiladas",
+        "layout_2top1bottom": "2 arriba + 1 abajo",
+        "layout_1top2bottom": "1 arriba + 2 abajo",
+        "layout_1left2right": "1 izquierda + 2 derecha",
+        "layout_2left1right": "2 izquierda + 1 derecha",
+        "layout_3stacked": "3 apiladas",
+        "layout_grid": "Cuadrícula 2×2",
+        "layout_4stacked": "4 apiladas",
+        "layout_1top3bottom": "1 arriba + 3 abajo",
 
         # Graph
         "rename_graph": "Renombrar gráfica",
@@ -106,7 +122,7 @@ TRANSLATIONS = {
     },
     "en": {
         # Sidebar
-        "app_title": "Graph Viewer",
+        "app_title": "GRAPS LOGS BMS",
         "graphs": "Graphs",
         "settings": "Settings",
         "add_graph": "Add Graph",
@@ -122,6 +138,22 @@ TRANSLATIONS = {
 
         # Accent color
         "accent_color": "Accent color",
+
+        # Layout
+        "graph_layout": "Graph layout",
+        "layout_2_graphs": "2 Graphs",
+        "layout_3_graphs": "3 Graphs",
+        "layout_4_graphs": "4 Graphs",
+        "layout_side": "Side by side",
+        "layout_stacked": "Stacked",
+        "layout_2top1bottom": "2 top + 1 bottom",
+        "layout_1top2bottom": "1 top + 2 bottom",
+        "layout_1left2right": "1 left + 2 right",
+        "layout_2left1right": "2 left + 1 right",
+        "layout_3stacked": "3 stacked",
+        "layout_grid": "Grid 2×2",
+        "layout_4stacked": "4 stacked",
+        "layout_1top3bottom": "1 top + 3 bottom",
 
         # Graph
         "rename_graph": "Rename graph",

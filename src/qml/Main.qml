@@ -28,6 +28,11 @@ ApplicationWindow {
     property var selectedColumns: []          // selected column indices for multi-col CSV
     property var pendingColumns: []          // columns detected in multi-col CSV
 
+    // ── Layout settings ──
+    property string split2Layout: settingsManager ? settingsManager.getSplit2Layout() : "side"
+    property string split3Layout: settingsManager ? settingsManager.getSplit3Layout() : "2top1bottom"
+    property string split4Layout: settingsManager ? settingsManager.getSplit4Layout() : "grid"
+
     function isSelected(gid) {
         var v = selectionVersion
         return selectedGraphIds.indexOf(gid) >= 0
@@ -96,6 +101,14 @@ ApplicationWindow {
     Connections {
         target: graphManager
         function onGraphsChanged() { refreshSidebar() }
+    }
+    Connections {
+        target: settingsManager
+        function onLayoutChanged() {
+            split2Layout = settingsManager.getSplit2Layout()
+            split3Layout = settingsManager.getSplit3Layout()
+            split4Layout = settingsManager.getSplit4Layout()
+        }
     }
 
     function refreshSidebar() {
@@ -622,14 +635,75 @@ ApplicationWindow {
                 onLoaded: item.graphId = fullscreenGraphId
             }
 
-            // ── Dynamic Graph Grid (Repeater-based) ──
-            GridLayout {
+            // ── Dynamic Graph Grid (configurable layout) ──
+            Item {
                 anchors.fill: parent
                 anchors.margins: 16
                 visible: fullscreenGraphId === "" && selectedGraphIds.length > 0 && selectionVersion >= 0
-                columns: selectedGraphIds.length <= 1 ? 1 : 2
-                rowSpacing: 12
-                columnSpacing: 12
+
+                // Helper: compute {x, y, w, h} fractions for each graph slot
+                function slotGeometry(count, idx) {
+                    var g = 12  // gap in px
+                    if (count <= 1) return { x: 0, y: 0, w: 1, h: 1 }
+
+                    if (count === 2) {
+                        if (split2Layout === "stacked")
+                            return idx === 0
+                                ? { x: 0, y: 0, w: 1, h: 0.5, gx: 0, gy: 0, gb: g/2 }
+                                : { x: 0, y: 0.5, w: 1, h: 0.5, gx: 0, gy: g/2, gb: 0 }
+                        // "side" (default)
+                        return idx === 0
+                            ? { x: 0, y: 0, w: 0.5, h: 1, gx: 0, gr: g/2 }
+                            : { x: 0.5, y: 0, w: 0.5, h: 1, gx: g/2, gr: 0 }
+                    }
+
+                    if (count === 3) {
+                        var l3 = split3Layout
+                        if (l3 === "1top2bottom") {
+                            if (idx === 0) return { x: 0, y: 0, w: 1, h: 0.5 }
+                            return idx === 1
+                                ? { x: 0, y: 0.5, w: 0.5, h: 0.5 }
+                                : { x: 0.5, y: 0.5, w: 0.5, h: 0.5 }
+                        }
+                        if (l3 === "1left2right") {
+                            if (idx === 0) return { x: 0, y: 0, w: 0.5, h: 1 }
+                            return idx === 1
+                                ? { x: 0.5, y: 0, w: 0.5, h: 0.5 }
+                                : { x: 0.5, y: 0.5, w: 0.5, h: 0.5 }
+                        }
+                        if (l3 === "2left1right") {
+                            if (idx === 2) return { x: 0.5, y: 0, w: 0.5, h: 1 }
+                            return idx === 0
+                                ? { x: 0, y: 0, w: 0.5, h: 0.5 }
+                                : { x: 0, y: 0.5, w: 0.5, h: 0.5 }
+                        }
+                        if (l3 === "stacked") {
+                            var h3 = 1/3
+                            return { x: 0, y: idx * h3, w: 1, h: h3 }
+                        }
+                        // "2top1bottom" (default)
+                        if (idx < 2)
+                            return idx === 0
+                                ? { x: 0, y: 0, w: 0.5, h: 0.5 }
+                                : { x: 0.5, y: 0, w: 0.5, h: 0.5 }
+                        return { x: 0, y: 0.5, w: 1, h: 0.5 }
+                    }
+
+                    // count === 4
+                    var l4 = split4Layout
+                    if (l4 === "stacked") {
+                        return { x: 0, y: idx * 0.25, w: 1, h: 0.25 }
+                    }
+                    if (l4 === "1top3bottom") {
+                        if (idx === 0) return { x: 0, y: 0, w: 1, h: 0.5 }
+                        var ci = idx - 1
+                        return { x: ci / 3, y: 0.5, w: 1/3, h: 0.5 }
+                    }
+                    // "grid" (default 2x2)
+                    var row = Math.floor(idx / 2)
+                    var col = idx % 2
+                    return { x: col * 0.5, y: row * 0.5, w: 0.5, h: 0.5 }
+                }
 
                 Repeater {
                     model: selectedGraphIds
@@ -637,9 +711,21 @@ ApplicationWindow {
                     Loader {
                         required property string modelData
                         required property int index
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        Layout.columnSpan: (selectedGraphIds.length === 3 && index === 2) ? 2 : 1
+
+                        property var geo: slotGeometry(selectedGraphIds.length, index)
+                        property real gap: 12
+
+                        // Margin logic: half-gap on edges touching neighbors
+                        property real ml: geo.x > 0.01 ? gap/2 : 0
+                        property real mr: (geo.x + geo.w) < 0.99 ? gap/2 : 0
+                        property real mt: geo.y > 0.01 ? gap/2 : 0
+                        property real mb: (geo.y + geo.h) < 0.99 ? gap/2 : 0
+
+                        x: geo.x * parent.width + ml
+                        y: geo.y * parent.height + mt
+                        width: geo.w * parent.width - ml - mr
+                        height: geo.h * parent.height - mt - mb
+
                         sourceComponent: graphPanelComponent
                         onLoaded: {
                             item.graphId = modelData
@@ -2259,11 +2345,84 @@ ApplicationWindow {
     }
 
     // ═══════════════════════════════════════════
+    //  LAYOUT TILE COMPONENT (visual layout picker)
+    // ═══════════════════════════════════════════
+    Component {
+        id: layoutTile
+
+        Rectangle {
+            required property var modelData
+            required property int index
+
+            property string group: parent ? parent.settingGroup : ""
+            property bool active: parent ? (parent.currentValue === modelData.key) : false
+
+            width: 62; height: 48; radius: 8
+            color: active ? Qt.rgba(
+                       (colors.primary ? parseInt((colors.primary).substring(1,3),16)/255 : 0.486),
+                       (colors.primary ? parseInt((colors.primary).substring(3,5),16)/255 : 0.227),
+                       (colors.primary ? parseInt((colors.primary).substring(5,7),16)/255 : 0.929),
+                       0.25)
+                   : (layoutTileArea.containsMouse
+                        ? (colors.hover || "#334155")
+                        : (colors.background || "#1e1e2e"))
+            border.color: active ? (colors.primary || "#7c3aed") : "transparent"
+            border.width: active ? 2 : 0
+
+            Behavior on color { ColorAnimation { duration: 150 } }
+            Behavior on border.width { NumberAnimation { duration: 100 } }
+
+            // Mini layout preview
+            Item {
+                id: tileContent
+                anchors.fill: parent
+                anchors.margins: 6
+
+                Repeater {
+                    model: modelData.rects
+                    Rectangle {
+                        required property var modelData
+                        x: modelData.rx * tileContent.width
+                        y: modelData.ry * tileContent.height
+                        width: modelData.rw * tileContent.width
+                        height: modelData.rh * tileContent.height
+                        radius: 3
+                        color: active
+                            ? (colors.primary || "#7c3aed")
+                            : (colors.textSecondary || "#64748b")
+                        opacity: active ? 0.9 : 0.45
+                    }
+                }
+            }
+
+            MouseArea {
+                id: layoutTileArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    var g = parent.group
+                    var k = parent.modelData.key
+                    if (g === "split2") settingsManager.setSplit2Layout(k)
+                    else if (g === "split3") settingsManager.setSplit3Layout(k)
+                    else if (g === "split4") settingsManager.setSplit4Layout(k)
+                }
+            }
+
+            ToolTip {
+                visible: layoutTileArea.containsMouse
+                text: tr(parent.modelData.label)
+                delay: 400
+            }
+        }
+    }
+
+    // ═══════════════════════════════════════════
     //  SETTINGS DRAWER
     // ═══════════════════════════════════════════
     Drawer {
         id: settingsDrawer
-        width: 380
+        width: 440
         height: root.height
         edge: Qt.LeftEdge
 
@@ -2278,9 +2437,22 @@ ApplicationWindow {
             }
         }
 
-        ColumnLayout {
+        Flickable {
             anchors.fill: parent
             anchors.margins: 24
+            contentHeight: settingsColumn.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            flickableDirection: Flickable.VerticalFlick
+
+            ScrollBar.vertical: ScrollBar {
+                policy: ScrollBar.AsNeeded
+                width: 6
+            }
+
+        ColumnLayout {
+            id: settingsColumn
+            width: parent.width
             spacing: 24
 
             // Header
@@ -2563,8 +2735,134 @@ ApplicationWindow {
                 }
             }
 
+            // ── Graph Layout ──
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 12
+
+                Row {
+                    spacing: 8
+                    Image {
+                        source: iconSource("fa5s.th-large", colors.textSecondary || "#94a3b8", 14)
+                        sourceSize: Qt.size(14, 14); smooth: true
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Text {
+                        text: tr("graph_layout")
+                        color: colors.textSecondary || "#94a3b8"
+                        font.pixelSize: 12; font.bold: true
+                        font.capitalization: Font.AllUppercase
+                    }
+                }
+
+                // ── 2 Graphs ──
+                Text {
+                    text: tr("layout_2_graphs")
+                    color: colors.text || "#e2e8f0"
+                    font.pixelSize: 13; font.bold: true
+                }
+                Row {
+                    spacing: 10
+                    Repeater {
+                        model: [
+                            { key: "side",    label: "layout_side",    rects: [
+                                { rx: 0, ry: 0, rw: 0.48, rh: 1 },
+                                { rx: 0.52, ry: 0, rw: 0.48, rh: 1 }
+                            ]},
+                            { key: "stacked", label: "layout_stacked", rects: [
+                                { rx: 0, ry: 0, rw: 1, rh: 0.48 },
+                                { rx: 0, ry: 0.52, rw: 1, rh: 0.48 }
+                            ]}
+                        ]
+                        delegate: layoutTile
+                    }
+
+                    // invisible items to pass context
+                    property string settingGroup: "split2"
+                    property string currentValue: split2Layout
+                }
+
+                // ── 3 Graphs ──
+                Text {
+                    text: tr("layout_3_graphs")
+                    color: colors.text || "#e2e8f0"
+                    font.pixelSize: 13; font.bold: true
+                }
+                Row {
+                    spacing: 10
+                    Repeater {
+                        model: [
+                            { key: "2top1bottom", label: "layout_2top1bottom", rects: [
+                                { rx: 0, ry: 0, rw: 0.48, rh: 0.48 },
+                                { rx: 0.52, ry: 0, rw: 0.48, rh: 0.48 },
+                                { rx: 0, ry: 0.52, rw: 1, rh: 0.48 }
+                            ]},
+                            { key: "1top2bottom", label: "layout_1top2bottom", rects: [
+                                { rx: 0, ry: 0, rw: 1, rh: 0.48 },
+                                { rx: 0, ry: 0.52, rw: 0.48, rh: 0.48 },
+                                { rx: 0.52, ry: 0.52, rw: 0.48, rh: 0.48 }
+                            ]},
+                            { key: "1left2right", label: "layout_1left2right", rects: [
+                                { rx: 0, ry: 0, rw: 0.48, rh: 1 },
+                                { rx: 0.52, ry: 0, rw: 0.48, rh: 0.48 },
+                                { rx: 0.52, ry: 0.52, rw: 0.48, rh: 0.48 }
+                            ]},
+                            { key: "2left1right", label: "layout_2left1right", rects: [
+                                { rx: 0, ry: 0, rw: 0.48, rh: 0.48 },
+                                { rx: 0, ry: 0.52, rw: 0.48, rh: 0.48 },
+                                { rx: 0.52, ry: 0, rw: 0.48, rh: 1 }
+                            ]},
+                            { key: "stacked", label: "layout_3stacked", rects: [
+                                { rx: 0, ry: 0, rw: 1, rh: 0.31 },
+                                { rx: 0, ry: 0.345, rw: 1, rh: 0.31 },
+                                { rx: 0, ry: 0.69, rw: 1, rh: 0.31 }
+                            ]}
+                        ]
+                        delegate: layoutTile
+                    }
+                    property string settingGroup: "split3"
+                    property string currentValue: split3Layout
+                }
+
+                // ── 4 Graphs ──
+                Text {
+                    text: tr("layout_4_graphs")
+                    color: colors.text || "#e2e8f0"
+                    font.pixelSize: 13; font.bold: true
+                }
+                Row {
+                    spacing: 10
+                    Repeater {
+                        model: [
+                            { key: "grid", label: "layout_grid", rects: [
+                                { rx: 0, ry: 0, rw: 0.48, rh: 0.48 },
+                                { rx: 0.52, ry: 0, rw: 0.48, rh: 0.48 },
+                                { rx: 0, ry: 0.52, rw: 0.48, rh: 0.48 },
+                                { rx: 0.52, ry: 0.52, rw: 0.48, rh: 0.48 }
+                            ]},
+                            { key: "stacked", label: "layout_4stacked", rects: [
+                                { rx: 0, ry: 0, rw: 1, rh: 0.235 },
+                                { rx: 0, ry: 0.255, rw: 1, rh: 0.235 },
+                                { rx: 0, ry: 0.51, rw: 1, rh: 0.235 },
+                                { rx: 0, ry: 0.765, rw: 1, rh: 0.235 }
+                            ]},
+                            { key: "1top3bottom", label: "layout_1top3bottom", rects: [
+                                { rx: 0, ry: 0, rw: 1, rh: 0.48 },
+                                { rx: 0, ry: 0.52, rw: 0.32, rh: 0.48 },
+                                { rx: 0.34, ry: 0.52, rw: 0.32, rh: 0.48 },
+                                { rx: 0.68, ry: 0.52, rw: 0.32, rh: 0.48 }
+                            ]}
+                        ]
+                        delegate: layoutTile
+                    }
+                    property string settingGroup: "split4"
+                    property string currentValue: split4Layout
+                }
+            }
+
             Item { Layout.fillHeight: true }
         }
+        }  // Flickable
     }
 
     // ═══════════════════════════════════════════
