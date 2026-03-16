@@ -507,7 +507,204 @@ class GraphManager(QObject):
         except Exception as e:
             return {"x": [], "y": [], "series": [], "error": str(e)}
 
+    # ── 1553 ICD Definitions (TDE BMS ICDs) ──
+
+    # Housekeeping fields (SA=03, RT→BC, 6 data words = 96 bits)
+    # Bits extracted LSB-first from concatenated 16-bit words
+    # Battery error flag names (bit index → name)  from ICD "Houskeeping" sheet
+    _BATT_ERROR_FLAGS = {
+        0: "Sngl Cell Over-Charge",
+        1: "Multi Cell Over-Charge",
+        2: "Sngl Cell Over-Discharge",
+        3: "Multi Cell Over-Discharge",
+        4: "Sngl Cell Over-Temp",
+        5: "Multi Cell Over-Temp",
+        6: "Cell Temp Critical",
+        7: "Battery Over-Charge",
+        8: "Battery Over-Discharge",
+        9: "Sngl String Over-Current",
+        10: "Multi String Over-Current",
+    }
+    # BMS error flag names
+    _BMS_ERROR_FLAGS = {
+        0: "Balance System Error",
+        1: "Battery Monitoring Error",
+    }
+
+    _ICD_HK_FIELDS = [
+        {"name": "Battery Status",      "offset": 0,  "length": 2,  "scale": 1.0, "bias": 0, "unit": "",  "type": "enum",
+         "enum": {0: "Nominal", 1: "Degraded", 2: "Alarm", 3: "Not Valid"}},
+        {"name": "Battery Domain",      "offset": 2,  "length": 2,  "scale": 1.0, "bias": 0, "unit": "",  "type": "enum",
+         "enum": {0: "Charge", 1: "Discharge", 2: "Standby", 3: "Not Valid"}},
+        # Battery Errors — expanded to individual 1-bit flags
+        {"name": "Err: Sngl Cell Over-Charge",    "offset": 8,  "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+        {"name": "Err: Multi Cell Over-Charge",    "offset": 9,  "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+        {"name": "Err: Sngl Cell Over-Discharge",  "offset": 10, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+        {"name": "Err: Multi Cell Over-Discharge",  "offset": 11, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+        {"name": "Err: Sngl Cell Over-Temp",       "offset": 12, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+        {"name": "Err: Multi Cell Over-Temp",       "offset": 13, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+        {"name": "Err: Cell Temp Critical",         "offset": 14, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+        {"name": "Err: Battery Over-Charge",        "offset": 15, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+        {"name": "Err: Battery Over-Discharge",     "offset": 16, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+        {"name": "Err: Sngl String Over-Current",   "offset": 17, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+        {"name": "Err: Multi String Over-Current",   "offset": 18, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+        {"name": "BMS Status",          "offset": 24, "length": 3,  "scale": 1.0, "bias": 0, "unit": "",  "type": "enum",
+         "enum": {0: "Power ON", 1: "Standby", 2: "Operational", 3: "Maintenance", 4: "Self-Test", 5: "Safe", 7: "Not Valid"}},
+        {"name": "Balance Status",      "offset": 27, "length": 2,  "scale": 1.0, "bias": 0, "unit": "",  "type": "enum",
+         "enum": {0: "Inactive", 1: "Cell to Cell", 2: "Pack to Cell", 3: "Not Valid"}},
+        # BMS Errors — expanded to individual 1-bit flags
+        {"name": "Err: Balance System",              "offset": 32, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+        {"name": "Err: Battery Monitoring",           "offset": 33, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+        {"name": "Battery SoC",         "offset": 48, "length": 8,  "scale": 0.5, "bias": 0, "unit": "%", "type": "numeric", "invalid": 0xFF},
+        {"name": "Battery SoH",         "offset": 56, "length": 8,  "scale": 0.5, "bias": 0, "unit": "%", "type": "numeric", "invalid": 0xFF},
+        {"name": "Rec. Charge Current", "offset": 64, "length": 8,  "scale": 0.5, "bias": 0, "unit": "%", "type": "numeric", "invalid": 0xFF},
+        {"name": "Cell SoC Dispersion", "offset": 72, "length": 8,  "scale": 1.0, "bias": 0, "unit": "idx", "type": "numeric"},
+        {"name": "Cell SoH Dispersion", "offset": 80, "length": 8,  "scale": 1.0, "bias": 0, "unit": "idx", "type": "numeric"},
+        {"name": "Cell Temp Dispersion","offset": 88, "length": 8,  "scale": 1.0, "bias": 0, "unit": "idx", "type": "numeric"},
+    ]
+
+    # Feedback fields (SA 15-26, RT→BC) keyed by feedback code
+    # Offsets are within data words AFTER the code word
+    _ICD_FB_FIELDS = {
+        0x10: {  # F16 - Get BMS Info
+            "name": "BMS Info",
+            "fields": [
+                {"name": "BMS Status",     "offset": 0,  "length": 3,  "scale": 1.0, "bias": 0, "unit": "",  "type": "enum",
+                 "enum": {0: "Power ON", 1: "Standby", 2: "Operational", 3: "Maintenance", 4: "Self-Test", 5: "Safe", 7: "Not Valid"}},
+                {"name": "Balance Status", "offset": 3,  "length": 2,  "scale": 1.0, "bias": 0, "unit": "",  "type": "enum",
+                 "enum": {0: "Inactive", 1: "Cell to Cell", 2: "Pack to Cell", 3: "Not Valid"}},
+                {"name": "Err: Balance System",  "offset": 8,  "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+                {"name": "Err: Battery Monitoring", "offset": 9,  "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+            ]
+        },
+        0x11: {  # F17 - Get Battery Info
+            "name": "Battery Info",
+            "fields": [
+                {"name": "Err: Sngl Cell Over-Charge",    "offset": 0,  "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+                {"name": "Err: Multi Cell Over-Charge",    "offset": 1,  "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+                {"name": "Err: Sngl Cell Over-Discharge",  "offset": 2,  "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+                {"name": "Err: Multi Cell Over-Discharge",  "offset": 3,  "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+                {"name": "Err: Sngl Cell Over-Temp",       "offset": 4,  "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+                {"name": "Err: Multi Cell Over-Temp",       "offset": 5,  "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+                {"name": "Err: Cell Temp Critical",         "offset": 6,  "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+                {"name": "Err: Battery Over-Charge",        "offset": 7,  "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+                {"name": "Err: Battery Over-Discharge",     "offset": 8,  "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+                {"name": "Err: Sngl String Over-Current",   "offset": 9,  "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+                {"name": "Err: Multi String Over-Current",   "offset": 10, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+                {"name": "Battery SoC",     "offset": 16, "length": 8,  "scale": 0.5, "bias": 0, "unit": "%", "type": "numeric", "invalid": 0xFF},
+                {"name": "Battery SoH",     "offset": 24, "length": 8,  "scale": 0.5, "bias": 0, "unit": "%", "type": "numeric", "invalid": 0xFF},
+                {"name": "Rec. Charge Curr.","offset": 32, "length": 8, "scale": 0.5, "bias": 0, "unit": "%", "type": "numeric", "invalid": 0xFF},
+                {"name": "Battery Status",  "offset": 40, "length": 2,  "scale": 1.0, "bias": 0, "unit": "",  "type": "enum",
+                 "enum": {0: "Nominal", 1: "Degraded", 2: "Alarm", 3: "Not Valid"}},
+                {"name": "Battery Domain",  "offset": 42, "length": 2,  "scale": 1.0, "bias": 0, "unit": "",  "type": "enum",
+                 "enum": {0: "Charge", 1: "Discharge", 2: "Standby", 3: "Not Valid"}},
+            ]
+        },
+        0x12: {  # F18 - Get Cell Info
+            "name": "Cell Info",
+            "fields": [
+                {"name": "Cell Voltage",     "offset": 0,  "length": 16, "scale": 0.5,  "bias": 0,    "unit": "mV",  "type": "numeric"},
+                {"name": "Cell Current",     "offset": 16, "length": 16, "scale": 0.5,  "bias": 16384,"unit": "mA",  "type": "numeric"},
+                {"name": "Cell Temperature", "offset": 32, "length": 16, "scale": 0.5,  "bias": 0,    "unit": "°C",  "type": "numeric"},
+                {"name": "Cell SoC",         "offset": 48, "length": 8,  "scale": 0.5,  "bias": 0,    "unit": "%",   "type": "numeric", "invalid": 0xFF},
+                {"name": "Cell SoH",         "offset": 56, "length": 8,  "scale": 0.5,  "bias": 0,    "unit": "%",   "type": "numeric", "invalid": 0xFF},
+            ]
+        },
+        0x14: {  # F20 - Get Battery Advice
+            "name": "Battery Advice",
+            "fields": [
+                {"name": "Rec. Charge Curr.","offset": 0,  "length": 8,  "scale": 0.5, "bias": 0, "unit": "%", "type": "numeric", "invalid": 0xFF},
+            ]
+        },
+    }
+
+    # Command fields (SA 15-26, BC→RT) keyed by command code
+    # Offsets are within data words AFTER the code word
+    _ICD_CMD_FIELDS = {
+        0x00: {  # C00 - Set BMS Operation
+            "name": "Set BMS Operation",
+            "fields": [
+                {"name": "BMS Op Mode",     "offset": 0, "length": 3, "scale": 1.0, "bias": 0, "unit": "", "type": "enum",
+                 "enum": {0: "No Change", 1: "Standby", 2: "Operational", 3: "Maintenance", 4: "Self-Test", 5: "Safe"}},
+                {"name": "Monitoring Sys",  "offset": 4, "length": 2, "scale": 1.0, "bias": 0, "unit": "", "type": "enum",
+                 "enum": {0: "No Change", 1: "Enable", 2: "Disable", 3: "Safe"}},
+                {"name": "Balancing Sys",   "offset": 6, "length": 2, "scale": 1.0, "bias": 0, "unit": "", "type": "enum",
+                 "enum": {0: "No Change", 1: "Enable", 2: "Disable", 3: "Safe"}},
+            ]
+        },
+        0x01: {  # C01 - Set Cell Operation
+            "name": "Set Cell Operation",
+            "fields": [
+                {"name": "Cell Number",     "offset": 0,  "length": 16, "scale": 1.0, "bias": 0, "unit": "", "type": "numeric"},
+                {"name": "Cell Balance",    "offset": 16, "length": 2,  "scale": 1.0, "bias": 0, "unit": "", "type": "enum",
+                 "enum": {0: "No Change", 1: "Inhibit Balancing", 2: "Override Inhibit", 3: "Not Used"}},
+            ]
+        },
+    }
+
+    # SA → message type mapping
+    _ICD_SA_MAP = {
+        # RT→BC (Transmit)
+        (3, "T"): {"type": "hk", "name": "HK Telemetry"},
+        # BC→RT (Receive) SA 15-26 = Command Data Blocks
+        (15, "R"): {"type": "cmd", "name": "Command Block 1"},
+        (16, "R"): {"type": "cmd", "name": "Command Block 2"},
+        (17, "R"): {"type": "cmd", "name": "Command Block 3"},
+        (18, "R"): {"type": "cmd", "name": "Command Block 4"},
+        (19, "R"): {"type": "cmd", "name": "Command Block 5"},
+        (20, "R"): {"type": "cmd", "name": "Command Block 6"},
+        (21, "R"): {"type": "cmd", "name": "Command Block 7"},
+        (22, "R"): {"type": "cmd", "name": "Command Block 8"},
+        (23, "R"): {"type": "cmd", "name": "Command Block 9"},
+        (24, "R"): {"type": "cmd", "name": "Command Block 10"},
+        (25, "R"): {"type": "cmd", "name": "Command Block 11"},
+        (26, "R"): {"type": "cmd", "name": "Command Block 12"},
+        # RT→BC (Transmit) SA 15-26 = Feedback Data Blocks
+        (15, "T"): {"type": "fb", "name": "Feedback Block 1"},
+        (16, "T"): {"type": "fb", "name": "Feedback Block 2"},
+        (17, "T"): {"type": "fb", "name": "Feedback Block 3"},
+        (18, "T"): {"type": "fb", "name": "Feedback Block 4"},
+        (19, "T"): {"type": "fb", "name": "Feedback Block 5"},
+        (20, "T"): {"type": "fb", "name": "Feedback Block 6"},
+        (21, "T"): {"type": "fb", "name": "Feedback Block 7"},
+        (22, "T"): {"type": "fb", "name": "Feedback Block 8"},
+        (23, "T"): {"type": "fb", "name": "Feedback Block 9"},
+        (24, "T"): {"type": "fb", "name": "Feedback Block 10"},
+        (25, "T"): {"type": "fb", "name": "Feedback Block 11"},
+        (26, "T"): {"type": "fb", "name": "Feedback Block 12"},
+        # HK Telemetry (SA 3, RT→BC) also via Sync
+        (2, "T"):  {"type": "sync", "name": "Sync Data"},
+        (3, "R"):  {"type": "raw", "name": "HK Telemetry (BC→RT)"},
+    }
+
     # ── 1553 Bus Monitor Log Support ──
+
+    @staticmethod
+    def _extract_1553_bits(words, offset, length):
+        """Extract a bit field from concatenated 16-bit words (LSB-first).
+        words: list of int (16-bit values)
+        offset: bit offset from LSB of word 0
+        length: number of bits to extract
+        Returns: unsigned integer value."""
+        big_val = 0
+        for i, w in enumerate(words):
+            big_val |= (w & 0xFFFF) << (i * 16)
+        mask = (1 << length) - 1
+        return (big_val >> offset) & mask
+
+    @staticmethod
+    def _parse_1553_cw(cw_str):
+        """Parse command word string like '(03,T,03,06)' or '1C66 (03,T,03,06)'.
+        Returns dict {rt, tr, sa, wc} or None."""
+        m = re.search(r'\((\d+),([TR]),(\d+),(\d+)\)', cw_str)
+        if not m:
+            return None
+        return {
+            "rt": int(m.group(1)),
+            "tr": m.group(2),
+            "sa": int(m.group(3)),
+            "wc": int(m.group(4)),
+        }
 
     def _is_1553_log(self, filepath: str) -> bool:
         """Check if a file is a CoPilot 1553 Bus Monitor export."""
@@ -518,28 +715,126 @@ class GraphManager(QObject):
         except Exception:
             return False
 
-    def _get_1553_columns(self, filepath: str):
-        """Return selectable data word columns for a 1553 log.
-        Reads a sample record to determine how many data words exist."""
+    def _scan_1553_msg_types(self, filepath: str):
+        """Scan a 1553 log to discover message types and their CW patterns.
+        Returns list of {sa, tr, msg_name, cw_str, count, sample_words}."""
+        types = {}
+        current_cw = None
+        current_msg = ""
         try:
             with open(filepath, "r", encoding="utf-8") as f:
                 for line in f:
-                    line = line.strip()
-                    if line.startswith("0x"):
-                        words = line.split()
-                        cols = []
-                        for i in range(len(words)):
-                            cols.append({"index": i, "name": f"Word {i}", "unit": "hex"})
-                        return cols
+                    stripped = line.strip()
+                    if "Msg:" in stripped:
+                        m = re.search(r'Msg:\s*(.+?)(?:\s+RT:|$)', stripped)
+                        current_msg = m.group(1).strip() if m else ""
+                    elif stripped.startswith("| Cwd1"):
+                        cw = self._parse_1553_cw(stripped)
+                        if cw:
+                            current_cw = cw
+                    elif stripped.startswith("0x") and current_cw:
+                        key = (current_cw["sa"], current_cw["tr"])
+                        if key not in types:
+                            words = [int(w, 16) for w in stripped.split() if w.startswith("0x")]
+                            types[key] = {
+                                "sa": current_cw["sa"], "tr": current_cw["tr"],
+                                "wc": current_cw["wc"], "msg_name": current_msg,
+                                "count": 0, "sample_words": words,
+                            }
+                        types[key]["count"] += 1
+                        current_cw = None
+                        current_msg = ""
         except Exception:
             pass
-        return []
+        return list(types.values())
+
+    def _get_1553_columns(self, filepath: str):
+        """Return selectable columns for a 1553 log using ICD decoding.
+        Returns list of {index, name, unit, _icd_*} for QML column selector."""
+        msg_types = self._scan_1553_msg_types(filepath)
+        columns = []
+        idx = 0
+
+        for mt in msg_types:
+            sa, tr = mt["sa"], mt["tr"]
+            sa_info = self._ICD_SA_MAP.get((sa, tr))
+
+            if sa_info and sa_info["type"] == "hk":
+                # HK Telemetry — decoded fields
+                for fi, field in enumerate(self._ICD_HK_FIELDS):
+                    unit = field["unit"]
+                    if not unit and field["type"] == "flag":
+                        unit = "0/1"
+                    columns.append({
+                        "index": idx,
+                        "name": f"[HK] {field['name']}",
+                        "unit": unit,
+                        "_icd_msg": "hk", "_icd_sa": sa, "_icd_tr": tr,
+                        "_icd_field_idx": fi,
+                    })
+                    idx += 1
+
+            elif sa_info and sa_info["type"] == "fb":
+                # Feedback — decode using first data word as code
+                sample = mt.get("sample_words", [])
+                if sample:
+                    code = sample[0]
+                    fb_def = self._ICD_FB_FIELDS.get(code)
+                    if fb_def:
+                        for fi, field in enumerate(fb_def["fields"]):
+                            unit = field["unit"]
+                            if not unit and field["type"] == "flag":
+                                unit = "0/1"
+                            columns.append({
+                                "index": idx,
+                                "name": f"[FB:{fb_def['name']}] {field['name']}",
+                                "unit": unit,
+                                "_icd_msg": "fb", "_icd_sa": sa, "_icd_tr": tr,
+                                "_icd_code": code, "_icd_field_idx": fi,
+                            })
+                            idx += 1
+
+            elif sa_info and sa_info["type"] == "cmd":
+                # Command — decode using first data word as code
+                sample = mt.get("sample_words", [])
+                if sample:
+                    code = sample[0]
+                    cmd_def = self._ICD_CMD_FIELDS.get(code)
+                    if cmd_def:
+                        for fi, field in enumerate(cmd_def["fields"]):
+                            unit = field["unit"]
+                            if not unit and field["type"] == "flag":
+                                unit = "0/1"
+                            columns.append({
+                                "index": idx,
+                                "name": f"[CMD:{cmd_def['name']}] {field['name']}",
+                                "unit": unit,
+                                "_icd_msg": "cmd", "_icd_sa": sa, "_icd_tr": tr,
+                                "_icd_code": code, "_icd_field_idx": fi,
+                            })
+                            idx += 1
+
+            # Add raw word columns only for unknown/undecodable message types
+            if not sa_info or sa_info["type"] in ("raw", "sync"):
+                n_words = len(mt.get("sample_words", []))
+                for wi in range(n_words):
+                    label = mt.get("msg_name", f"SA{sa}")
+                    columns.append({
+                        "index": idx,
+                        "name": f"[{label}] Word {wi} (raw)",
+                        "unit": "hex",
+                        "_icd_msg": "raw", "_icd_sa": sa, "_icd_tr": tr,
+                        "_icd_word": wi,
+                    })
+                    idx += 1
+
+        # Cache the column map for use in _load_1553_data
+        self._1553_col_map = {c["index"]: c for c in columns}
+        return columns
 
     def _parse_1553_timestamp(self, ts_str: str) -> float:
-        """Parse 1553 timestamp like 'DDD:HH:MM:SS,microseconds' to total seconds.
-        Example: '001:00:14:34,255686' → 87274.255686"""
+        """Parse 1553 timestamp like 'DDD:HH:MM:SS,microseconds' to total seconds."""
         ts_str = ts_str.strip()
-        # Split 'DDD:HH:MM:SS,microseconds'
         main, _, micro = ts_str.partition(",")
         parts = main.split(":")
         if len(parts) != 4:
@@ -551,56 +846,139 @@ class GraphManager(QObject):
         micro_sec = int(micro) if micro else 0
         return days * 86400 + hours * 3600 + minutes * 60 + seconds + micro_sec / 1_000_000
 
+    def _decode_1553_field(self, words, field_def):
+        """Decode a single ICD field from data words.
+        Returns scaled numeric value, or raw int for enums/bitfields."""
+        raw = self._extract_1553_bits(words, field_def["offset"], field_def["length"])
+        if field_def["type"] == "numeric":
+            if "invalid" in field_def and raw == field_def["invalid"]:
+                return float("nan")
+            return raw * field_def["scale"] + field_def["bias"]
+        return float(raw)
+
     def _load_1553_data(self, filepath: str, columns):
-        """Parse a CoPilot 1553 Bus Monitor export.
-        columns: list of data word indices (0-based).
+        """Parse a CoPilot 1553 Bus Monitor export with ICD decoding.
+        columns: list of column indices (from _get_1553_columns).
         Returns {x, y, series, error}."""
         if isinstance(columns, int):
             columns = [columns]
 
+        # Ensure column map exists
+        col_map = getattr(self, "_1553_col_map", None)
+        if not col_map:
+            self._get_1553_columns(filepath)
+            col_map = getattr(self, "_1553_col_map", {})
+
+        # Group columns by (sa, tr) for efficient filtering
+        col_defs = []
+        for c in columns:
+            cdef = col_map.get(c)
+            if not cdef:
+                # Fallback: raw word column
+                cdef = {"_icd_msg": "raw", "_icd_sa": -1, "_icd_tr": "", "_icd_word": c, "name": f"Word {c}", "unit": "hex"}
+            col_defs.append(cdef)
+
+        # Parse the log
         x_data = []
         series_data = [[] for _ in columns]
         t0 = None
         current_time = None
+        current_sa = None
+        current_tr = None
 
         try:
             with open(filepath, "r", encoding="utf-8") as f:
                 for line in f:
-                    line = line.strip()
-                    # Parse timestamp line: '  T=000:00:00:01,510266'
-                    if line.startswith("T="):
-                        current_time = self._parse_1553_timestamp(line[2:])
+                    stripped = line.strip()
+                    if stripped.startswith("T="):
+                        current_time = self._parse_1553_timestamp(stripped[2:])
                         continue
-                    # Parse data words line: '0xFF08  0x0000  0x0001  ...'
-                    if line.startswith("0x"):
+                    if stripped.startswith("| Cwd1"):
+                        cw = self._parse_1553_cw(stripped)
+                        if cw:
+                            current_sa = cw["sa"]
+                            current_tr = cw["tr"]
+                        continue
+                    if stripped.startswith("0x"):
                         if current_time is None:
                             continue
-                        words = line.split()
-                        max_needed = max(columns)
-                        if len(words) <= max_needed:
-                            current_time = None
-                            continue
-                        values = []
-                        skip = False
-                        for c in columns:
+                        words_hex = stripped.split()
+                        words = []
+                        for w in words_hex:
                             try:
-                                values.append(int(words[c], 16))
-                            except (ValueError, IndexError):
-                                skip = True
+                                words.append(int(w, 16))
+                            except ValueError:
                                 break
-                        if skip:
-                            current_time = None
-                            continue
-                        if t0 is None:
-                            t0 = current_time
-                        x_data.append(current_time - t0)
-                        for si, v in enumerate(values):
-                            series_data[si].append(v)
-                        current_time = None
 
+                        # Process each requested column
+                        has_data = False
+                        values = [float("nan")] * len(columns)
+                        for ci, cdef in enumerate(col_defs):
+                            msg_type = cdef.get("_icd_msg", "raw")
+                            target_sa = cdef.get("_icd_sa", -1)
+                            target_tr = cdef.get("_icd_tr", "")
+
+                            # Filter: only process matching message type
+                            if target_sa >= 0 and (current_sa != target_sa or current_tr != target_tr):
+                                continue
+
+                            if msg_type == "hk":
+                                fi = cdef.get("_icd_field_idx", 0)
+                                if fi < len(self._ICD_HK_FIELDS):
+                                    field = self._ICD_HK_FIELDS[fi]
+                                    values[ci] = self._decode_1553_field(words, field)
+                                    has_data = True
+
+                            elif msg_type == "fb":
+                                code = cdef.get("_icd_code", -1)
+                                if words and words[0] == code:
+                                    fb_def = self._ICD_FB_FIELDS.get(code)
+                                    if fb_def:
+                                        fi = cdef.get("_icd_field_idx", 0)
+                                        if fi < len(fb_def["fields"]):
+                                            field = fb_def["fields"][fi]
+                                            # Skip code word, decode from data words
+                                            data_words = words[1:]
+                                            values[ci] = self._decode_1553_field(data_words, field)
+                                            has_data = True
+
+                            elif msg_type == "cmd":
+                                code = cdef.get("_icd_code", -1)
+                                if words and words[0] == code:
+                                    cmd_def = self._ICD_CMD_FIELDS.get(code)
+                                    if cmd_def:
+                                        fi = cdef.get("_icd_field_idx", 0)
+                                        if fi < len(cmd_def["fields"]):
+                                            field = cmd_def["fields"][fi]
+                                            data_words = words[1:]
+                                            values[ci] = self._decode_1553_field(data_words, field)
+                                            has_data = True
+
+                            elif msg_type == "raw":
+                                wi = cdef.get("_icd_word", 0)
+                                if wi < len(words):
+                                    values[ci] = float(words[wi])
+                                    has_data = True
+
+                        if has_data:
+                            if t0 is None:
+                                t0 = current_time
+                            x_data.append(current_time - t0)
+                            for ci, v in enumerate(values):
+                                series_data[ci].append(v)
+
+                        current_time = None
+                        current_sa = None
+                        current_tr = None
+
+            # Build series metadata
             series = []
-            for si, c in enumerate(columns):
-                series.append({"y": series_data[si], "name": f"Word {c}", "unit": "hex"})
+            for ci, cdef in enumerate(col_defs):
+                series.append({
+                    "y": series_data[ci],
+                    "name": cdef.get("name", f"Col {columns[ci]}"),
+                    "unit": cdef.get("unit", ""),
+                })
 
             return {
                 "x": x_data,
@@ -655,8 +1033,19 @@ class GraphManager(QObject):
                         me = re.search(r'Error:\s*(\S+)', stripped)
                         current_rec["warn"] = mw.group(1) if mw else "n/a"
                         current_rec["error"] = me.group(1) if me else "n/a"
+                    elif stripped.startswith("| Cwd1"):
+                        cw = self._parse_1553_cw(stripped)
+                        if cw:
+                            current_rec["cw"] = cw
                     elif stripped.startswith("0x"):
                         current_rec["words"] = stripped.split()
+                        # Parse integer words for ICD decoding
+                        current_rec["words_int"] = []
+                        for w in current_rec["words"]:
+                            try:
+                                current_rec["words_int"].append(int(w, 16))
+                            except ValueError:
+                                current_rec["words_int"].append(0)
                 if current_rec.get("num") is not None:
                     records.append(current_rec)
         except Exception as e:
@@ -720,9 +1109,33 @@ class GraphManager(QObject):
             "word_ranges": word_ranges,
         }
 
+        # ── ICD Decoded HK Snapshot (last HK record) ──
+        decoded_hk = []
+        for r in reversed(records):
+            cw = r.get("cw")
+            wi = r.get("words_int", [])
+            if cw and cw.get("sa") == 3 and cw.get("tr") == "T" and wi:
+                for field in self._ICD_HK_FIELDS:
+                    raw = self._extract_1553_bits(wi, field["offset"], field["length"])
+                    decoded = self._decode_1553_field(wi, field)
+                    entry = {"name": field["name"], "raw": raw, "type": field["type"]}
+                    if field["type"] == "enum":
+                        entry["value"] = field.get("enum", {}).get(raw, f"Unknown({raw})")
+                    elif field["type"] == "flag":
+                        entry["value"] = "YES" if raw else "no"
+                    elif field["type"] == "numeric":
+                        entry["value"] = f"{decoded:.1f}" if decoded == decoded else "Not Valid"
+                        if field.get("unit"):
+                            entry["value"] += f" {field['unit']}"
+                    entry["raw_hex"] = f"0x{raw:02X}"
+                    decoded_hk.append(entry)
+                break
+        stats["decoded_hk"] = decoded_hk
+
         # ── Changes (where data words differ from previous) ──
         changes = []
         prev_words = None
+        prev_rec = None
         for r in records:
             words = r.get("words", [])
             if prev_words is not None and words != prev_words:
@@ -733,15 +1146,50 @@ class GraphManager(QObject):
                     if old_w != new_w:
                         diffs.append({"word": wi, "old": old_w, "new": new_w})
                 t = r.get("time", 0) - t0
-                changes.append({
+                change_entry = {
                     "record": r.get("num", 0),
                     "time": round(t, 3),
                     "time_str": self._format_seconds(t),
                     "msg": r.get("msg", ""),
                     "diffs": diffs,
                     "words": words,
-                })
+                }
+                # Add ICD-decoded diff for HK records
+                cw = r.get("cw")
+                wi_new = r.get("words_int", [])
+                wi_old = prev_rec.get("words_int", []) if prev_rec else []
+                if cw and cw.get("sa") == 3 and cw.get("tr") == "T" and wi_new and wi_old:
+                    decoded_diffs = []
+                    for field in self._ICD_HK_FIELDS:
+                        old_raw = self._extract_1553_bits(wi_old, field["offset"], field["length"])
+                        new_raw = self._extract_1553_bits(wi_new, field["offset"], field["length"])
+                        if old_raw != new_raw:
+                            if field["type"] == "enum":
+                                enums = field.get("enum", {})
+                                decoded_diffs.append({
+                                    "field": field["name"],
+                                    "old": enums.get(old_raw, str(old_raw)),
+                                    "new": enums.get(new_raw, str(new_raw)),
+                                })
+                            elif field["type"] == "flag":
+                                decoded_diffs.append({
+                                    "field": field["name"],
+                                    "old": "YES" if old_raw else "no",
+                                    "new": "YES" if new_raw else "no",
+                                })
+                            elif field["type"] == "numeric":
+                                old_val = self._decode_1553_field(wi_old, field)
+                                new_val = self._decode_1553_field(wi_new, field)
+                                u = field.get("unit", "")
+                                decoded_diffs.append({
+                                    "field": field["name"],
+                                    "old": f"{old_val:.1f}{u}",
+                                    "new": f"{new_val:.1f}{u}",
+                                })
+                    change_entry["decoded_diffs"] = decoded_diffs
+                changes.append(change_entry)
             prev_words = words
+            prev_rec = r
 
         # Cache records for table pagination
         self._1553_cache = {"graph_id": graph_id, "records": records, "t0": t0}
@@ -772,7 +1220,7 @@ class GraphManager(QObject):
         rows = []
         for r in records[start:end]:
             t = r.get("time", 0) - t0
-            rows.append({
+            row = {
                 "record": r.get("num", 0),
                 "time_str": self._format_seconds(t),
                 "dt_str": f"{r.get('dt', 0):.6f}",
@@ -782,7 +1230,47 @@ class GraphManager(QObject):
                 "warn": r.get("warn", "n/a"),
                 "error": r.get("error", "n/a"),
                 "words": " ".join(r.get("words", [])),
-            })
+            }
+            # Add ICD-decoded summary for HK records
+            cw = r.get("cw")
+            wi = r.get("words_int", [])
+            if cw and cw.get("sa") == 3 and cw.get("tr") == "T" and wi:
+                decoded = []
+                active_errors = []
+                for field in self._ICD_HK_FIELDS:
+                    raw = self._extract_1553_bits(wi, field["offset"], field["length"])
+                    val = self._decode_1553_field(wi, field)
+                    if field["type"] == "flag":
+                        # Only show active (=1) error flags
+                        if raw:
+                            active_errors.append(field["name"].replace("Err: ", ""))
+                    elif field["type"] == "enum":
+                        decoded.append(f"{field['name']}={field.get('enum', {}).get(raw, raw)}")
+                    elif field["type"] == "numeric":
+                        s = f"{val:.1f}" if val == val else "N/V"
+                        if field.get("unit"):
+                            s += field["unit"]
+                        decoded.append(f"{field['name']}={s}")
+                if active_errors:
+                    decoded.append(f"ERRORS: {', '.join(active_errors)}")
+                else:
+                    decoded.append("ERRORS: none")
+                row["decoded"] = " | ".join(decoded)
+            # Add decoded summary for Command records (SA 15-26, BC→RT)
+            elif cw and 15 <= cw.get("sa", 0) <= 26 and cw.get("tr") == "R" and wi:
+                code = wi[0] if wi else -1
+                cmd_def = self._ICD_CMD_FIELDS.get(code)
+                if cmd_def:
+                    data_words = wi[1:]
+                    parts = [f"CMD: {cmd_def['name']}"]
+                    for field in cmd_def["fields"]:
+                        raw = self._extract_1553_bits(data_words, field["offset"], field["length"])
+                        if field["type"] == "enum":
+                            parts.append(f"{field['name']}={field.get('enum', {}).get(raw, raw)}")
+                        else:
+                            parts.append(f"{field['name']}={raw}")
+                    row["decoded"] = " | ".join(parts)
+            rows.append(row)
         return rows
 
     def _format_seconds(self, total_s: float) -> str:
@@ -1021,9 +1509,20 @@ class GraphManager(QObject):
         columns = meta.get("columns", [])
         fmt = meta.get("format", "")
 
-        # 1553 mode: x=seconds, y=hex integer
+        # 1553 mode: x=seconds, y=per-field unit from ICD
         if fmt == "1553" or ((columns or column >= 0) and self._is_1553_log(log_file)):
-            return {"x_unit": "s", "y_unit": "hex"}
+            col_list = columns if columns else ([column] if column >= 0 else [0])
+            col_map = getattr(self, "_1553_col_map", None)
+            if not col_map:
+                self._get_1553_columns(log_file)
+                col_map = getattr(self, "_1553_col_map", {})
+            units = []
+            for c in col_list:
+                cdef = col_map.get(c, {})
+                u = cdef.get("unit", "hex")
+                if u and u not in units:
+                    units.append(u)
+            return {"x_unit": "Timestamp", "y_unit": ", ".join(units) if units else "hex"}
 
         # COM log mode: determine units from column encoding
         if fmt == "com" or self._is_com_log(log_file):
@@ -1033,7 +1532,7 @@ class GraphManager(QObject):
                 _, u = self._com_col_info(c)
                 if u and u not in units:
                     units.append(u)
-            return {"x_unit": "s", "y_unit": ", ".join(units)}
+            return {"x_unit": "Timestamp", "y_unit": ", ".join(units)}
 
         # Multi-column mode: extract units from column headers
         if columns or column >= 0:
@@ -1049,8 +1548,8 @@ class GraphManager(QObject):
                             units.append(m.group(2).strip())
                 unique_units = list(dict.fromkeys(units))  # preserve order, dedup
                 y_unit = ", ".join(unique_units) if unique_units else ""
-                return {"x_unit": "s", "y_unit": y_unit}
-            return {"x_unit": "s", "y_unit": ""}
+                return {"x_unit": "Timestamp", "y_unit": y_unit}
+            return {"x_unit": "Timestamp", "y_unit": ""}
 
         # Simple two-column mode
         try:
@@ -1062,7 +1561,10 @@ class GraphManager(QObject):
                     # Match patterns like: name(unit), name(unit)
                     matches = re.findall(r'(\w+)\(([^)]+)\)', line)
                     if len(matches) >= 2:
-                        return {"x_unit": matches[0][1], "y_unit": matches[1][1]}
+                        xu = matches[0][1]
+                        if xu.lower() in ("ms", "s", "seg", "us", "min"):
+                            xu = "Timestamp"
+                        return {"x_unit": xu, "y_unit": matches[1][1]}
         except Exception:
             pass
         return {"x_unit": "", "y_unit": ""}

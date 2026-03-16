@@ -100,10 +100,8 @@ def _render_plot(graph_manager, graph_ids, bg_color, grid_color,
     pw = pg.PlotWidget()
     pw.setBackground(bg_color)
 
-    # Title with clean sans-serif font
-    safe_title = html.escape(title)
-    title_html = f'<span style="color:{text_color}; font-size:13pt; font-family:Segoe UI,Arial,sans-serif;">{safe_title}</span>'
-    pw.plotItem.setTitle(title_html)
+    # Add padding so axis labels aren't clipped
+    pw.plotItem.setContentsMargins(5, 2, 5, 5)
 
     pw.getAxis("bottom").setPen(pg.mkPen(color=text_color))
     pw.getAxis("left").setPen(pg.mkPen(color=text_color))
@@ -172,13 +170,13 @@ def _render_plot(graph_manager, graph_ids, bg_color, grid_color,
         pw.setYRange(ymin, ymax, padding=0)
 
     pw.resize(w, h)
-    QGuiApplication.processEvents()          # ensure layout is computed
 
     exporter = ImageExporter(pw.plotItem)
     exporter.parameters()["width"] = w
     img: QImage = exporter.export(toBytes=True)
 
     # ── Extract actual plot-area margins (fractions of image) ──
+    # After export, the scene layout is finalised so geometry is accurate
     pi_rect = pw.plotItem.sceneBoundingRect()
     vb_rect = pw.plotItem.getViewBox().sceneBoundingRect()
     if pi_rect.width() > 0 and pi_rect.height() > 0:
@@ -356,13 +354,22 @@ class GraphWidgetProvider(QObject):
 
     @Slot(str, result=str)
     def getGraphStats(self, graph_id: str) -> str:
-        """Return stats as a formatted string."""
+        """Return data analysis as a formatted string."""
         data = self._graph_manager.loadGraphData(graph_id)
         x = data.get("x", [])
         y = data.get("y", [])
         series = data.get("series", [])
         if not y and not series:
             return "No data"
+
+        def _count_cycles(ya):
+            """Count complete cycles by detecting mean-crossings."""
+            if len(ya) < 3:
+                return 0
+            mean = ya.mean()
+            shifted = ya - mean
+            crossings = int(np.sum(np.diff(np.sign(shifted)) != 0))
+            return max(0, crossings // 2)
 
         # Multi-series stats
         if series and len(series) > 1:
@@ -373,22 +380,26 @@ class GraphWidgetProvider(QObject):
                 sname = s.get("name", "?")
                 sunit = s.get("unit", "")
                 label = f"{sname} ({sunit})" if sunit else sname
+                cycles = _count_cycles(sy)
                 lines.append(f"── {label} ──")
                 lines.append(f"  Min: {sy.min():.4f}")
                 lines.append(f"  Max: {sy.max():.4f}")
                 lines.append(f"  Media: {sy.mean():.4f}")
                 lines.append(f"  Std: {sy.std():.4f}")
+                lines.append(f"  Ciclos: {cycles}")
                 lines.append("")
             return "\n".join(lines)
 
         ya = np.array(y)
+        cycles = _count_cycles(ya)
         return (
             f"Puntos: {len(y)}\n"
             f"Min: {ya.min():.4f}\n"
             f"Max: {ya.max():.4f}\n"
             f"Media: {ya.mean():.4f}\n"
             f"Std: {ya.std():.4f}\n"
-            f"Rango X: [{min(x):.2f}, {max(x):.2f}]"
+            f"Rango X: [{min(x):.2f}, {max(x):.2f}]\n"
+            f"Ciclos: {cycles}"
         )
 
     @Slot(str, str, str, str, str, str, str, result=str)

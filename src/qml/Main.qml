@@ -25,6 +25,7 @@ ApplicationWindow {
     property string fullscreenGraphId: ""   // empty = no fullscreen
     property string contextMenuGraphId: ""  // tracks which panel opened the menu
     property string renameGraphId: ""       // tracks which graph is being renamed
+    property int renameVersion: 0              // bump to force graph title refresh after rename
     property var selectedColumns: []          // selected column indices for multi-col CSV
     property var pendingColumns: []          // columns detected in multi-col CSV
 
@@ -707,6 +708,7 @@ ApplicationWindow {
                 }
 
                 Repeater {
+                    id: graphPanelRepeater
                     model: selectedGraphIds
 
                     Loader {
@@ -1295,10 +1297,19 @@ ApplicationWindow {
                     Image {
                         id: panelGraphImage
                         anchors.fill: parent
-                        anchors.margins: 6
-                        fillMode: Image.PreserveAspectFit
+                        anchors.leftMargin: 4
+                        anchors.rightMargin: 4
+                        anchors.topMargin: 2
+                        anchors.bottomMargin: 4
+                        fillMode: Image.Stretch
                         cache: false
                         property int cacheBust: 0
+
+                        // Re-render when a graph is renamed so the title updates
+                        Connections {
+                            target: root
+                            function onRenameVersionChanged() { panelGraphImage.refreshGraph() }
+                        }
 
                         // Plot area margins (updated dynamically after each render)
                         property real plotLeft: 0.10
@@ -1524,8 +1535,8 @@ ApplicationWindow {
                             var screenFracY = panelGraphImage.plotTop + pt.py * (panelGraphImage.plotBottom - panelGraphImage.plotTop)
                             tooltipX = imgOffX + screenFracX * pw
                             tooltipY = imgOffY + screenFracY * ph
-                            var xLabel = panel.xUnit || "X"
-                            var yLabel = panel.yUnit || "Y"
+                            var xLabel = (panel.showUnits && panel.xUnit) ? panel.xUnit : "X"
+                            var yLabel = (panel.showUnits && panel.yUnit) ? panel.yUnit : "Y"
                             dataXText = xLabel + ": " + pt.x
                             dataYText = yLabel + ": " + pt.y
                             tooltipText = dataXText + "\n" + dataYText
@@ -1904,7 +1915,9 @@ ApplicationWindow {
                                 var res = graphWidgetProvider.getYAtX(panel.graphId, model.dataX)
                                 if (res !== "") {
                                     var pt = JSON.parse(res)
-                                    markerLabel = "X: " + pt.x + "  Y: " + pt.y
+                                    var xl = (panel.showUnits && panel.xUnit) ? panel.xUnit : "X"
+                                    var yl = (panel.showUnits && panel.yUnit) ? panel.yUnit : "Y"
+                                    markerLabel = xl + ": " + pt.x + "  " + yl + ": " + pt.y
                                 }
                             }
                             Component.onCompleted: updateLabel()
@@ -3573,9 +3586,11 @@ ApplicationWindow {
         id: statsDialog
         title: tr("stats_title")
         anchors.centerIn: parent
-        width: 340
+        width: 380
+        height: Math.min(statsDialogBody.implicitHeight + 160, root.height * 0.8)
         modal: true
-        standardButtons: Dialog.Ok
+        padding: 20
+        topPadding: 0
 
         background: Rectangle {
             color: colors.surface || "#282840"
@@ -3586,13 +3601,13 @@ ApplicationWindow {
 
         header: Rectangle {
             color: "transparent"
-            height: 52
+            implicitHeight: 52
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 20; anchors.rightMargin: 20
                 spacing: 10
                 Image {
-                    source: iconSource("fa5s.chart-pie", colors.accent || "#06b6d4", 20)
+                    source: iconSource("fa5s.chart-bar", colors.accent || "#06b6d4", 20)
                     sourceSize: Qt.size(20, 20); smooth: true
                 }
                 Text {
@@ -3605,41 +3620,56 @@ ApplicationWindow {
             }
         }
 
-        contentItem: ColumnLayout {
-            spacing: 8
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(statsDialogBody.implicitHeight + 24, 400)
-                radius: 10
-                color: colors.background || "#1e1e2e"
-                clip: true
+        footer: DialogButtonBox {
+            background: Rectangle { color: "transparent" }
+            alignment: Qt.AlignRight
+            padding: 12
 
-                Flickable {
-                    id: statsFlickable
-                    anchors.fill: parent
-                    anchors.margins: 12
-                    contentWidth: width
-                    contentHeight: statsDialogBody.implicitHeight
-                    flickableDirection: Flickable.VerticalFlick
-                    boundsBehavior: Flickable.StopAtBounds
+            Button {
+                text: "OK"
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+                contentItem: Text { text: parent.text; color: "#ffffff"; font.pixelSize: 13; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                background: Rectangle { radius: 8; color: parent.down ? Qt.darker(colors.accent || "#06b6d4", 1.2) : (parent.hovered ? Qt.lighter(colors.accent || "#06b6d4", 1.15) : (colors.accent || "#06b6d4")) }
+                implicitWidth: 80; implicitHeight: 36
+            }
+        }
 
-                    Text {
-                        id: statsDialogBody
-                        width: statsFlickable.width
-                        color: colors.text || "#e2e8f0"
-                        font.pixelSize: 14
-                        font.family: "Consolas"
-                        wrapMode: Text.WordWrap
+        contentItem: Rectangle {
+            radius: 10
+            color: colors.background || "#1e1e2e"
+            clip: true
+
+            Flickable {
+                id: statsFlickable
+                anchors.fill: parent
+                anchors.margins: 12
+                contentWidth: width
+                contentHeight: statsDialogBody.implicitHeight
+                flickableDirection: Flickable.VerticalFlick
+                boundsBehavior: Flickable.StopAtBounds
+
+                Text {
+                    id: statsDialogBody
+                    width: statsFlickable.width
+                    color: colors.text || "#e2e8f0"
+                    font.pixelSize: 14
+                    font.family: "Consolas"
+                    wrapMode: Text.WordWrap
+                }
+
+                ScrollBar.vertical: ScrollBar {
+                    policy: statsFlickable.contentHeight > statsFlickable.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                    contentItem: Rectangle {
+                        implicitWidth: 6
+                        radius: 3
+                        color: colors.accent || "#06b6d4"
+                        opacity: 0.6
                     }
-
-                    ScrollBar.vertical: ScrollBar {
-                        policy: statsFlickable.contentHeight > statsFlickable.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
-                        contentItem: Rectangle {
-                            implicitWidth: 4
-                            radius: 2
-                            color: colors.textSecondary || "#94a3b8"
-                            opacity: 0.5
-                        }
+                    background: Rectangle {
+                        implicitWidth: 6
+                        radius: 3
+                        color: colors.border || "#334155"
+                        opacity: 0.3
                     }
                 }
             }
@@ -3654,8 +3684,10 @@ ApplicationWindow {
         title: tr("rename_graph")
         anchors.centerIn: parent
         width: 380
+        height: 220
         modal: true
-        standardButtons: Dialog.Ok | Dialog.Cancel
+        padding: 20
+        topPadding: 0
 
         background: Rectangle {
             color: colors.surface || "#282840"
@@ -3666,7 +3698,7 @@ ApplicationWindow {
 
         header: Rectangle {
             color: "transparent"
-            height: 52
+            implicitHeight: 52
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 20; anchors.rightMargin: 20
@@ -3681,6 +3713,27 @@ ApplicationWindow {
                     font.pixelSize: 17; font.bold: true
                     Layout.fillWidth: true
                 }
+            }
+        }
+
+        footer: DialogButtonBox {
+            background: Rectangle { color: "transparent" }
+            alignment: Qt.AlignRight
+            padding: 12
+
+            Button {
+                text: "OK"
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+                contentItem: Text { text: parent.text; color: "#ffffff"; font.pixelSize: 13; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                background: Rectangle { radius: 8; color: parent.down ? Qt.darker(colors.accent || "#06b6d4", 1.2) : (parent.hovered ? Qt.lighter(colors.accent || "#06b6d4", 1.15) : (colors.accent || "#06b6d4")) }
+                implicitWidth: 80; implicitHeight: 36
+            }
+            Button {
+                text: tr("cancel") || "Cancel"
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                contentItem: Text { text: parent.text; color: colors.textSecondary || "#94a3b8"; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                background: Rectangle { radius: 8; color: parent.down ? (colors.hover || "#334155") : (parent.hovered ? (colors.hover || "#334155") : "transparent"); border.color: colors.border || "#334155"; border.width: 1 }
+                implicitWidth: 80; implicitHeight: 36
             }
         }
 
@@ -3713,6 +3766,7 @@ ApplicationWindow {
             if (name && renameGraphId) {
                 graphManager.renameGraph(renameGraphId, name)
                 refreshSidebar()
+                renameVersion++
             }
         }
     }
