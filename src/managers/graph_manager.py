@@ -1353,6 +1353,91 @@ class GraphManager(QObject):
                 best_line = ln
         return best_idx
 
+    # Color palette for bit-map field visualization (22 fields max)
+    _FIELD_COLORS = [
+        "#06b6d4", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6",
+        "#ec4899", "#14b8a6", "#f97316", "#6366f1", "#84cc16",
+        "#e879f9", "#22d3ee", "#fb923c", "#a78bfa", "#34d399",
+        "#fbbf24", "#f87171", "#c084fc", "#2dd4bf", "#facc15",
+        "#818cf8", "#4ade80",
+    ]
+
+    @Slot(str, int, result="QVariant")
+    def getBitMapData(self, graph_id: str, hk_index: int):
+        """Return bit-map data for the HK record at hk_index.
+        Returns {words: [{hex, bits: [{value, field_idx, field_name, field_color, is_reserved, offset}]}],
+                 fields: [{name, color, offset, length, type}], total_bits: int}."""
+        cache = getattr(self, "_1553_cache", None)
+        if not cache or cache.get("graph_id") != graph_id:
+            self.analyze1553(graph_id)
+            cache = getattr(self, "_1553_cache", None)
+            if not cache:
+                return {"words": [], "fields": [], "total_bits": 0}
+
+        hk_indices = cache.get("hk_indices", [])
+        if not hk_indices or hk_index < 0 or hk_index >= len(hk_indices):
+            return {"words": [], "fields": [], "total_bits": 0}
+
+        rec_idx = hk_indices[hk_index]
+        r = cache["records"][rec_idx]
+        wi = r.get("words_int", [])
+
+        # Build bit-to-field mapping for 144 bits (9 words × 16 bits)
+        n_words = max(len(wi), 9)
+        total_bits = n_words * 16
+        bit_field_map = [-1] * total_bits  # -1 = reserved
+
+        fields_info = []
+        for fi, field in enumerate(self._ICD_HK_FIELDS):
+            off = field["offset"]
+            length = field["length"]
+            color = self._FIELD_COLORS[fi % len(self._FIELD_COLORS)]
+            # Decode the field value
+            raw = self._extract_1553_bits(wi, off, length)
+            if field["type"] == "enum":
+                decoded = field.get("enum", {}).get(raw, f"Unknown({raw})")
+            elif field["type"] == "flag":
+                decoded = "YES" if raw else "no"
+            elif field["type"] == "numeric":
+                val = self._decode_1553_field(wi, field)
+                unit = field.get("unit", "")
+                decoded = f"{val:.1f} {unit}".strip() if val == val else "Not Valid"
+            else:
+                decoded = str(raw)
+            fields_info.append({
+                "name": field["name"], "color": color,
+                "offset": off, "length": length, "type": field["type"],
+                "decoded": decoded, "raw_hex": f"0x{raw:02X}",
+            })
+            for b in range(length):
+                if off + b < total_bits:
+                    bit_field_map[off + b] = fi
+
+        # Build per-word data
+        words_data = []
+        for w_idx in range(n_words):
+            word_val = wi[w_idx] if w_idx < len(wi) else 0
+            hex_str = f"0x{word_val:04X}"
+            bits = []
+            for b in range(16):
+                global_bit = w_idx * 16 + b
+                # LSB-first: bit 0 = LSB of the word (matches _extract_1553_bits)
+                bit_val = (word_val >> b) & 1
+                fi = bit_field_map[global_bit] if global_bit < total_bits else -1
+                bits.append({
+                    "value": bit_val,
+                    "field_idx": fi,
+                    "field_name": self._ICD_HK_FIELDS[fi]["name"] if fi >= 0 else "Reserved",
+                    "field_color": self._FIELD_COLORS[fi % len(self._FIELD_COLORS)] if fi >= 0 else "#555555",
+                    "field_decoded": fields_info[fi]["decoded"] if fi >= 0 else "",
+                    "field_type": fields_info[fi]["type"] if fi >= 0 else "",
+                    "is_reserved": fi < 0,
+                    "offset": global_bit,
+                })
+            words_data.append({"hex": hex_str, "bits": bits, "word_index": w_idx})
+
+        return {"words": words_data, "fields": fields_info, "total_bits": total_bits}
+
     @Slot(str, int, result="QVariant")
     def getHKTimeSeries(self, graph_id: str, max_points: int = 500):
         """Return downsampled time-series for each HK field.

@@ -757,6 +757,7 @@ ApplicationWindow {
             property int hkCount: 0            // total HK records
             property var hkSnapshot: null       // current decoded HK snapshot info
             property var hkTimeSeries: null     // cached sparkline time-series data
+            property var bitMapData: null       // cached bit-map layout for current HK record
             ListModel { id: hkFieldsModel }
 
             function loadHKSnapshot(idx) {
@@ -767,6 +768,8 @@ ApplicationWindow {
                 for (var i = 0; i < ff.length; i++) {
                     hkFieldsModel.append(ff[i])
                 }
+                // Load bit-map data
+                bitMapData = graphManager.getBitMapData(graphId, idx)
                 // Sync raw log viewer
                 var ctx = graphManager.getRawLogContext(graphId, idx)
                 bus1553Container.rawLogTotalLines = ctx.total_lines
@@ -2518,12 +2521,44 @@ ApplicationWindow {
                                                         font.pixelSize: 10; font.family: "Consolas"
                                                     }
                                                 }
+
+                                                // Bit-map toggle button
+                                                Rectangle {
+                                                    id: bitMapToggleBtn
+                                                    width: 28; height: 22; radius: 6
+                                                    property bool expanded: false
+                                                    color: expanded ? (colors.accent || "#06b6d4") + "30" : (colors.textSecondary || "#94a3b8") + "15"
+                                                    border.color: expanded ? (colors.accent || "#06b6d4") + "60" : "transparent"
+                                                    border.width: expanded ? 1 : 0
+
+                                                    Text {
+                                                        anchors.centerIn: parent
+                                                        text: bitMapToggleBtn.expanded ? "▼" : "⊞"
+                                                        color: bitMapToggleBtn.expanded ? (colors.accent || "#06b6d4") : (colors.textSecondary || "#94a3b8")
+                                                        font.pixelSize: 11; font.bold: true
+                                                    }
+
+                                                    MouseArea {
+                                                        id: bitMapToggleMA
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: bitMapToggleBtn.expanded = !bitMapToggleBtn.expanded
+                                                    }
+
+                                                    ToolTip {
+                                                        visible: bitMapToggleMA.containsMouse
+                                                        text: bitMapToggleBtn.expanded ? "Ocultar mapa de bits" : "Mostrar mapa de bits"
+                                                        delay: 400
+                                                    }
+                                                }
                                             }
 
                                             MouseArea {
                                                 id: fieldHoverArea
                                                 anchors.fill: parent
                                                 hoverEnabled: true
+                                                z: -1
                                             }
 
                                             ToolTip {
@@ -2648,6 +2683,230 @@ ApplicationWindow {
                                             }
 
                                             Component.onCompleted: requestPaint()
+                                        }
+
+                                        // ── Collapsible Bit-Map Panel ──
+                                        Rectangle {
+                                            id: bitMapPanel
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: bitMapToggleBtn.expanded ? bitMapContent.implicitHeight + 16 : 0
+                                            Layout.leftMargin: 4; Layout.rightMargin: 4
+                                            visible: bitMapToggleBtn.expanded
+                                            clip: true
+                                            radius: 8
+                                            color: (colors.background || "#1e1e2e") + "C0"
+                                            border.color: (colors.border || "#334155") + "60"
+                                            border.width: 1
+
+                                            Behavior on Layout.preferredHeight {
+                                                NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
+                                            }
+
+                                            Column {
+                                                id: bitMapContent
+                                                anchors.left: parent.left; anchors.right: parent.right
+                                                anchors.top: parent.top
+                                                anchors.margins: 8
+                                                spacing: 3
+
+                                                property int activeFieldIdx: model.index
+                                                property var bmData: panel.bitMapData
+
+                                                // Header
+                                                Row {
+                                                    spacing: 6
+                                                    Text {
+                                                        text: "⊞ BIT MAP"
+                                                        color: colors.accent || "#06b6d4"
+                                                        font.pixelSize: 10; font.bold: true; font.family: "Consolas"
+                                                    }
+                                                    Text {
+                                                        text: "— " + model.name
+                                                        color: colors.textSecondary || "#94a3b8"
+                                                        font.pixelSize: 10; font.family: "Consolas"
+                                                    }
+                                                }
+
+                                                // Word rows
+                                                Repeater {
+                                                    model: bitMapContent.bmData ? bitMapContent.bmData.words : []
+
+                                                    Row {
+                                                        id: wordRow
+                                                        required property var modelData
+                                                        required property int index
+                                                        spacing: 2
+
+                                                        // DW label
+                                                        Text {
+                                                            text: "DW" + wordRow.index
+                                                            color: (colors.textSecondary || "#94a3b8") + "90"
+                                                            font.pixelSize: 9; font.family: "Consolas"; font.bold: true
+                                                            width: 28
+                                                            horizontalAlignment: Text.AlignRight
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                        }
+
+                                                        Item { width: 4; height: 1 }
+
+                                                        // 16 bit cells
+                                                        Repeater {
+                                                            model: wordRow.modelData.bits
+
+                                                            Rectangle {
+                                                                id: bitCell
+                                                                required property var modelData
+                                                                required property int index
+
+                                                                property bool isActiveField: modelData.field_idx === bitMapContent.activeFieldIdx
+                                                                property bool isReserved: modelData.is_reserved
+                                                                property string fieldColor: modelData.field_color
+
+                                                                width: Math.max(12, (bitMapPanel.width - 90) / 16)
+                                                                height: 16
+                                                                radius: 2
+
+                                                                color: isReserved ? "#33333380"
+                                                                     : isActiveField ? fieldColor + "90"
+                                                                     : fieldColor + "35"
+                                                                border.color: isActiveField ? fieldColor : "transparent"
+                                                                border.width: isActiveField ? 1.5 : 0
+
+                                                                // Subtle pulse for active field
+                                                                SequentialAnimation on opacity {
+                                                                    running: bitCell.isActiveField
+                                                                    loops: Animation.Infinite
+                                                                    NumberAnimation { to: 0.75; duration: 800; easing.type: Easing.InOutSine }
+                                                                    NumberAnimation { to: 1.0; duration: 800; easing.type: Easing.InOutSine }
+                                                                }
+
+                                                                Text {
+                                                                    anchors.centerIn: parent
+                                                                    text: bitCell.modelData.value.toString()
+                                                                    color: bitCell.isActiveField ? "#ffffff"
+                                                                         : bitCell.isReserved ? "#666666"
+                                                                         : "#e0e0e0"
+                                                                    font.pixelSize: 8; font.family: "Consolas"; font.bold: bitCell.isActiveField
+                                                                }
+
+                                                                // Separator every 4 bits
+                                                                Rectangle {
+                                                                    visible: (bitCell.index > 0) && (bitCell.index % 4 === 0)
+                                                                    anchors.left: parent.left; anchors.leftMargin: -1
+                                                                    anchors.top: parent.top; anchors.bottom: parent.bottom
+                                                                    width: 1
+                                                                    color: (colors.border || "#334155") + "80"
+                                                                }
+
+                                                                MouseArea {
+                                                                    id: bitHoverArea
+                                                                    anchors.fill: parent
+                                                                    hoverEnabled: true
+                                                                }
+
+                                                                ToolTip {
+                                                                    visible: bitHoverArea.containsMouse
+                                                                    delay: 200
+                                                                    contentItem: Column {
+                                                                        spacing: 2
+                                                                        Text {
+                                                                            text: bitCell.modelData.field_name
+                                                                            color: bitCell.fieldColor
+                                                                            font.pixelSize: 11; font.bold: true; font.family: "Consolas"
+                                                                        }
+                                                                        Text {
+                                                                            text: "DW" + wordRow.index + " bit " + bitCell.index + "  (offset " + bitCell.modelData.offset + ")"
+                                                                            color: colors.textSecondary || "#94a3b8"
+                                                                            font.pixelSize: 10; font.family: "Consolas"
+                                                                        }
+                                                                        Text {
+                                                                            text: "Bit: " + bitCell.modelData.value
+                                                                            color: colors.text || "#e2e8f0"
+                                                                            font.pixelSize: 10; font.family: "Consolas"
+                                                                        }
+                                                                        Text {
+                                                                            visible: !bitCell.isReserved && bitCell.modelData.field_decoded !== undefined
+                                                                            text: "Valor: " + (bitCell.modelData.field_decoded || "")
+                                                                            color: colors.accent || "#06b6d4"
+                                                                            font.pixelSize: 10; font.bold: true; font.family: "Consolas"
+                                                                        }
+                                                                        Text {
+                                                                            visible: !bitCell.isReserved && bitCell.modelData.field_type !== undefined
+                                                                            text: "Tipo: " + (bitCell.modelData.field_type || "")
+                                                                            color: (colors.textSecondary || "#94a3b8") + "90"
+                                                                            font.pixelSize: 9; font.family: "Consolas"
+                                                                        }
+                                                                    }
+                                                                    background: Rectangle {
+                                                                        color: colors.surface || "#282840"
+                                                                        border.color: bitCell.fieldColor
+                                                                        border.width: 1; radius: 6
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+
+                                                        Item { width: 4; height: 1 }
+
+                                                        // Hex value for the word
+                                                        Text {
+                                                            text: wordRow.modelData.hex
+                                                            color: (colors.textSecondary || "#94a3b8") + "80"
+                                                            font.pixelSize: 9; font.family: "Consolas"
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                        }
+                                                    }
+                                                }
+
+                                                // Legend row
+                                                Flow {
+                                                    width: parent.width
+                                                    spacing: 6
+                                                    topPadding: 4
+
+                                                    Repeater {
+                                                        model: bitMapContent.bmData ? bitMapContent.bmData.fields : []
+
+                                                        Row {
+                                                            required property var modelData
+                                                            required property int index
+                                                            spacing: 3
+
+                                                            Rectangle {
+                                                                width: 8; height: 8; radius: 2
+                                                                color: modelData.color
+                                                                opacity: index === bitMapContent.activeFieldIdx ? 1.0 : 0.5
+                                                                anchors.verticalCenter: parent.verticalCenter
+                                                            }
+                                                            Text {
+                                                                text: modelData.name
+                                                                color: index === bitMapContent.activeFieldIdx
+                                                                       ? (colors.text || "#e2e8f0")
+                                                                       : (colors.textSecondary || "#94a3b8") + "80"
+                                                                font.pixelSize: 8; font.family: "Consolas"
+                                                                font.bold: index === bitMapContent.activeFieldIdx
+                                                                anchors.verticalCenter: parent.verticalCenter
+                                                            }
+                                                        }
+                                                    }
+
+                                                    // Reserved legend
+                                                    Row {
+                                                        spacing: 3
+                                                        Rectangle {
+                                                            width: 8; height: 8; radius: 2
+                                                            color: "#555555"
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                        }
+                                                        Text {
+                                                            text: "Reserved"
+                                                            color: (colors.textSecondary || "#94a3b8") + "60"
+                                                            font.pixelSize: 8; font.family: "Consolas"; font.italic: true
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
