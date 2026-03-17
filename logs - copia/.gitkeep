@@ -1,0 +1,4 @@
+# This file keeps the logs directory in git.
+# Place your CSV/log files here for the graph viewer.
+# Supported format: x_value,y_value per line (CSV).
+# Lines starting with # are treated as comments.

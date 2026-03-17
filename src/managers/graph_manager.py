@@ -1001,16 +1001,19 @@ class GraphManager(QObject):
             return {"stats": {}, "changes": [], "total_records": 0, "error": "File not found"}
 
         records = []
+        raw_lines = []        # all lines from the file
         current_rec = {}
         try:
             with open(log_file, "r", encoding="utf-8") as f:
-                for line in f:
+                for line_no, line in enumerate(f):
                     raw = line.rstrip()
+                    raw_lines.append(raw)
                     stripped = raw.strip()
                     if stripped.startswith("Record:"):
                         if current_rec.get("num") is not None:
                             records.append(current_rec)
-                        current_rec = {"num": int(stripped.split(":")[1].strip())}
+                        current_rec = {"num": int(stripped.split(":")[1].strip()),
+                                       "line_no": line_no}
                     elif stripped.startswith("T="):
                         current_rec["time"] = self._parse_1553_timestamp(stripped[2:])
                         current_rec["time_str"] = stripped[2:]
@@ -1084,17 +1087,6 @@ class GraphManager(QObject):
         max_dt = max(dt_values) if dt_values else 0
         min_dt = min(dt_values) if dt_values else 0
 
-        # Data word value ranges
-        word_count = len(records[0].get("words", []))
-        word_ranges = []
-        for wi in range(word_count):
-            vals = set()
-            for r in records:
-                ws = r.get("words", [])
-                if wi < len(ws):
-                    vals.add(ws[wi])
-            word_ranges.append({"word": wi, "unique": len(vals), "values": sorted(vals)[:10]})
-
         stats = {
             "total": total,
             "duration": duration_str,
@@ -1105,32 +1097,15 @@ class GraphManager(QObject):
             "avg_dt": round(avg_dt, 6),
             "max_dt": round(max_dt, 6),
             "min_dt": round(min_dt, 6),
-            "word_count": word_count,
-            "word_ranges": word_ranges,
         }
 
-        # ── ICD Decoded HK Snapshot (last HK record) ──
-        decoded_hk = []
-        for r in reversed(records):
+        # ── ICD Decoded HK: build index of HK records ──
+        hk_indices = []
+        for i, r in enumerate(records):
             cw = r.get("cw")
-            wi = r.get("words_int", [])
-            if cw and cw.get("sa") == 3 and cw.get("tr") == "T" and wi:
-                for field in self._ICD_HK_FIELDS:
-                    raw = self._extract_1553_bits(wi, field["offset"], field["length"])
-                    decoded = self._decode_1553_field(wi, field)
-                    entry = {"name": field["name"], "raw": raw, "type": field["type"]}
-                    if field["type"] == "enum":
-                        entry["value"] = field.get("enum", {}).get(raw, f"Unknown({raw})")
-                    elif field["type"] == "flag":
-                        entry["value"] = "YES" if raw else "no"
-                    elif field["type"] == "numeric":
-                        entry["value"] = f"{decoded:.1f}" if decoded == decoded else "Not Valid"
-                        if field.get("unit"):
-                            entry["value"] += f" {field['unit']}"
-                    entry["raw_hex"] = f"0x{raw:02X}"
-                    decoded_hk.append(entry)
-                break
-        stats["decoded_hk"] = decoded_hk
+            if cw and cw.get("sa") == 3 and cw.get("tr") == "T" and r.get("words_int"):
+                hk_indices.append(i)
+        stats["hk_count"] = len(hk_indices)
 
         # ── Changes (where data words differ from previous) ──
         changes = []
@@ -1191,87 +1166,256 @@ class GraphManager(QObject):
             prev_words = words
             prev_rec = r
 
-        # Cache records for table pagination
-        self._1553_cache = {"graph_id": graph_id, "records": records, "t0": t0}
+        # Cache records for table pagination and HK navigation
+        self._1553_cache = {
+            "graph_id": graph_id, "records": records, "t0": t0,
+            "hk_indices": hk_indices, "raw_lines": raw_lines,
+        }
 
         return {
             "stats": stats,
             "changes": changes[:500],  # limit to avoid huge QML payload
             "total_changes": len(changes),
             "total_records": total,
+            "hk_count": len(hk_indices),
             "error": ""
         }
 
-    @Slot(str, int, int, result="QVariantList")
-    def get1553TablePage(self, graph_id: str, page: int, page_size: int = 100):
-        """Return a page of table data for the 1553 log viewer."""
+    @Slot(str, int, result="QVariant")
+    def getHKSnapshot(self, graph_id: str, hk_index: int):
+        """Return decoded HK fields for the Nth HK record.
+        Returns {fields: [...], record: int, time_str: str, time_s: float}."""
         cache = getattr(self, "_1553_cache", None)
         if not cache or cache.get("graph_id") != graph_id:
-            # Re-analyze to build cache
+            self.analyze1553(graph_id)
+            cache = getattr(self, "_1553_cache", None)
+            if not cache:
+                return {"fields": [], "record": 0, "time_str": "", "time_s": 0}
+
+        hk_indices = cache.get("hk_indices", [])
+        if not hk_indices or hk_index < 0 or hk_index >= len(hk_indices):
+            return {"fields": [], "record": 0, "time_str": "", "time_s": 0}
+
+        rec_idx = hk_indices[hk_index]
+        r = cache["records"][rec_idx]
+        t0 = cache["t0"]
+        wi = r.get("words_int", [])
+        t = r.get("time", 0) - t0
+
+        # Previous record for change detection
+        prev_wi = None
+        if hk_index > 0:
+            prev_rec_idx = hk_indices[hk_index - 1]
+            prev_wi = cache["records"][prev_rec_idx].get("words_int", [])
+
+        fields = []
+        for field in self._ICD_HK_FIELDS:
+            raw = self._extract_1553_bits(wi, field["offset"], field["length"])
+            decoded = self._decode_1553_field(wi, field)
+            entry = {"name": field["name"], "raw": raw, "type": field["type"]}
+            if field["type"] == "enum":
+                entry["value"] = field.get("enum", {}).get(raw, f"Unknown({raw})")
+            elif field["type"] == "flag":
+                entry["value"] = "YES" if raw else "no"
+            elif field["type"] == "numeric":
+                entry["value"] = f"{decoded:.1f}" if decoded == decoded else "Not Valid"
+                if field.get("unit"):
+                    entry["value"] += f" {field['unit']}"
+            entry["raw_hex"] = f"0x{raw:02X}"
+
+            # Change detection vs previous record
+            changed = False
+            if prev_wi is not None:
+                prev_raw = self._extract_1553_bits(prev_wi, field["offset"], field["length"])
+                changed = (raw != prev_raw)
+            entry["changed"] = changed
+
+            # Tooltip with field metadata
+            tip_parts = []
+            if field["type"] == "enum":
+                tip_parts.append("Tipo: Enumeración")
+                vals = ", ".join(f"{v}={k}" for k, v in sorted(field.get("enum", {}).items()))
+                tip_parts.append(f"Valores: {vals}")
+            elif field["type"] == "flag":
+                tip_parts.append("Tipo: Flag (0=no, 1=YES)")
+            elif field["type"] == "numeric":
+                tip_parts.append("Tipo: Numérico")
+                tip_parts.append(f"Escala: ×{field.get('scale', 1)}")
+                if field.get("unit"):
+                    tip_parts.append(f"Unidad: {field['unit']}")
+                if "invalid" in field:
+                    tip_parts.append(f"Valor inválido: 0x{field['invalid']:02X}")
+            tip_parts.append(f"Offset: bit {field['offset']}, {field['length']} bits")
+            word_idx = field["offset"] // 16
+            tip_parts.append(f"Palabra: DW{word_idx}")
+            entry["tooltip"] = "\n".join(tip_parts)
+
+            fields.append(entry)
+
+        return {
+            "fields": fields,
+            "record": r.get("num", 0),
+            "time_str": self._format_seconds(t),
+            "time_s": round(t, 3),
+            "hk_index": hk_index,
+            "hk_total": len(hk_indices),
+        }
+
+    @Slot(str, int, result="QVariant")
+    def getRawLogContext(self, graph_id: str, hk_index: int):
+        """Return the record index in the raw log for a given HK index.
+        Returns {record_line: int, total_lines: int}."""
+        cache = getattr(self, "_1553_cache", None)
+        if not cache or cache.get("graph_id") != graph_id:
+            self.analyze1553(graph_id)
+            cache = getattr(self, "_1553_cache", None)
+            if not cache:
+                return {"record_line": 0, "total_lines": 0}
+        hk_indices = cache.get("hk_indices", [])
+        if not hk_indices or hk_index < 0 or hk_index >= len(hk_indices):
+            return {"record_line": 0, "total_lines": len(cache.get("raw_lines", []))}
+        rec_idx = hk_indices[hk_index]
+        rec = cache["records"][rec_idx]
+        return {
+            "record_line": rec.get("line_no", 0),
+            "total_lines": len(cache.get("raw_lines", [])),
+        }
+
+    @Slot(str, int, int, result="QVariantList")
+    def getRawLogPage(self, graph_id: str, start_line: int, count: int):
+        """Return a list of raw log lines [{line_no, text, is_record_start, is_hk}].
+        Used for the raw log viewer."""
+        cache = getattr(self, "_1553_cache", None)
+        if not cache or cache.get("graph_id") != graph_id:
             self.analyze1553(graph_id)
             cache = getattr(self, "_1553_cache", None)
             if not cache:
                 return []
+        raw_lines = cache.get("raw_lines", [])
+        total = len(raw_lines)
+        start_line = max(0, min(start_line, total - 1))
+        end = min(start_line + count, total)
 
+        # Build set of HK record start lines for highlighting
+        hk_rec_lines = set()
+        hk_indices = cache.get("hk_indices", [])
         records = cache["records"]
-        t0 = cache["t0"]
-        start = page * page_size
-        end = min(start + page_size, len(records))
-        rows = []
-        for r in records[start:end]:
-            t = r.get("time", 0) - t0
-            row = {
-                "record": r.get("num", 0),
-                "time_str": self._format_seconds(t),
-                "dt_str": f"{r.get('dt', 0):.6f}",
-                "msg": r.get("msg", ""),
-                "bus": r.get("bus", ""),
-                "rt": r.get("rt", ""),
-                "warn": r.get("warn", "n/a"),
-                "error": r.get("error", "n/a"),
-                "words": " ".join(r.get("words", [])),
-            }
-            # Add ICD-decoded summary for HK records
-            cw = r.get("cw")
-            wi = r.get("words_int", [])
-            if cw and cw.get("sa") == 3 and cw.get("tr") == "T" and wi:
-                decoded = []
-                active_errors = []
-                for field in self._ICD_HK_FIELDS:
-                    raw = self._extract_1553_bits(wi, field["offset"], field["length"])
+        for hi in hk_indices:
+            ln = records[hi].get("line_no")
+            if ln is not None:
+                hk_rec_lines.add(ln)
+
+        # Build set of all record start lines
+        rec_start_lines = set()
+        for r in records:
+            ln = r.get("line_no")
+            if ln is not None:
+                rec_start_lines.add(ln)
+
+        result = []
+        for i in range(start_line, end):
+            result.append({
+                "line_no": i,
+                "text": raw_lines[i],
+                "is_record_start": i in rec_start_lines,
+                "is_hk": i in hk_rec_lines,
+            })
+        return result
+
+    @Slot(str, result=int)
+    def getRawLogTotalLines(self, graph_id: str) -> int:
+        """Return total number of raw lines in the log file."""
+        cache = getattr(self, "_1553_cache", None)
+        if not cache or cache.get("graph_id") != graph_id:
+            return 0
+        return len(cache.get("raw_lines", []))
+
+    @Slot(str, int, result=int)
+    def getHKIndexFromRawLine(self, graph_id: str, line_no: int) -> int:
+        """Dado un número de línea cruda, devuelve el índice HK más cercano anterior o igual."""
+        cache = getattr(self, "_1553_cache", None)
+        if not cache or cache.get("graph_id") != graph_id:
+            self.analyze1553(graph_id)
+            cache = getattr(self, "_1553_cache", None)
+            if not cache:
+                return -1
+        hk_indices = cache.get("hk_indices", [])
+        records = cache.get("records", [])
+        if not hk_indices or not records:
+            return -1
+        best_idx = -1
+        best_line = -1
+        for i, rec_idx in enumerate(hk_indices):
+            rec = records[rec_idx]
+            ln = rec.get("line_no", -1)
+            if ln <= line_no and ln > best_line:
+                best_idx = i
+                best_line = ln
+        return best_idx
+
+    @Slot(str, int, result="QVariant")
+    def getHKTimeSeries(self, graph_id: str, max_points: int = 500):
+        """Return downsampled time-series for each HK field.
+        Returns {series: [{name, type, values: [float]}], count: int}.
+        For enum/flag: raw int value. For numeric: decoded float."""
+        cache = getattr(self, "_1553_cache", None)
+        if not cache or cache.get("graph_id") != graph_id:
+            self.analyze1553(graph_id)
+            cache = getattr(self, "_1553_cache", None)
+            if not cache:
+                return {"series": [], "count": 0}
+
+        # Check cache
+        ts_cache = cache.get("hk_timeseries")
+        if ts_cache and ts_cache.get("max_points") == max_points:
+            return ts_cache["data"]
+
+        hk_indices = cache.get("hk_indices", [])
+        records = cache["records"]
+        n_hk = len(hk_indices)
+        if n_hk == 0:
+            return {"series": [], "count": 0}
+
+        # Downsample: pick evenly spaced indices
+        if n_hk <= max_points:
+            sample_hk = list(range(n_hk))
+        else:
+            step = n_hk / max_points
+            sample_hk = [int(i * step) for i in range(max_points)]
+            if sample_hk[-1] != n_hk - 1:
+                sample_hk.append(n_hk - 1)
+
+        fields = self._ICD_HK_FIELDS
+        n_fields = len(fields)
+        # Pre-allocate per-field value lists
+        field_values = [[] for _ in range(n_fields)]
+
+        for si in sample_hk:
+            rec_idx = hk_indices[si]
+            wi = records[rec_idx].get("words_int", [])
+            for fi, field in enumerate(fields):
+                raw = self._extract_1553_bits(wi, field["offset"], field["length"])
+                if field["type"] == "numeric":
                     val = self._decode_1553_field(wi, field)
-                    if field["type"] == "flag":
-                        # Only show active (=1) error flags
-                        if raw:
-                            active_errors.append(field["name"].replace("Err: ", ""))
-                    elif field["type"] == "enum":
-                        decoded.append(f"{field['name']}={field.get('enum', {}).get(raw, raw)}")
-                    elif field["type"] == "numeric":
-                        s = f"{val:.1f}" if val == val else "N/V"
-                        if field.get("unit"):
-                            s += field["unit"]
-                        decoded.append(f"{field['name']}={s}")
-                if active_errors:
-                    decoded.append(f"ERRORS: {', '.join(active_errors)}")
+                    # NaN check — use -1 sentinel for sparkline
+                    if val != val:
+                        val = -1.0
+                    field_values[fi].append(float(val))
                 else:
-                    decoded.append("ERRORS: none")
-                row["decoded"] = " | ".join(decoded)
-            # Add decoded summary for Command records (SA 15-26, BC→RT)
-            elif cw and 15 <= cw.get("sa", 0) <= 26 and cw.get("tr") == "R" and wi:
-                code = wi[0] if wi else -1
-                cmd_def = self._ICD_CMD_FIELDS.get(code)
-                if cmd_def:
-                    data_words = wi[1:]
-                    parts = [f"CMD: {cmd_def['name']}"]
-                    for field in cmd_def["fields"]:
-                        raw = self._extract_1553_bits(data_words, field["offset"], field["length"])
-                        if field["type"] == "enum":
-                            parts.append(f"{field['name']}={field.get('enum', {}).get(raw, raw)}")
-                        else:
-                            parts.append(f"{field['name']}={raw}")
-                    row["decoded"] = " | ".join(parts)
-            rows.append(row)
-        return rows
+                    # enum / flag: use raw int
+                    field_values[fi].append(float(raw))
+
+        series = []
+        for fi, field in enumerate(fields):
+            series.append({
+                "name": field["name"],
+                "type": field["type"],
+                "values": field_values[fi],
+            })
+
+        result = {"series": series, "count": len(sample_hk), "total_hk": n_hk}
+        cache["hk_timeseries"] = {"max_points": max_points, "data": result}
+        return result
 
     def _format_seconds(self, total_s: float) -> str:
         """Format seconds to HH:MM:SS.mmm"""

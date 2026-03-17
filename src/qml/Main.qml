@@ -753,6 +753,25 @@ ApplicationWindow {
             property string graphType: "line" // line|scatter|line_dots|bar|area|step|moving_avg|trend
             property bool is1553: false        // true for 1553 bus monitor analysis view
             property var analysisData: null    // cached 1553 analysis results
+            property int hkIndex: -1           // current HK record navigator index
+            property int hkCount: 0            // total HK records
+            property var hkSnapshot: null       // current decoded HK snapshot info
+            property var hkTimeSeries: null     // cached sparkline time-series data
+            ListModel { id: hkFieldsModel }
+
+            function loadHKSnapshot(idx) {
+                var s = graphManager.getHKSnapshot(graphId, idx)
+                hkSnapshot = s
+                hkFieldsModel.clear()
+                var ff = s.fields || []
+                for (var i = 0; i < ff.length; i++) {
+                    hkFieldsModel.append(ff[i])
+                }
+                // Sync raw log viewer
+                var ctx = graphManager.getRawLogContext(graphId, idx)
+                bus1553Container.rawLogTotalLines = ctx.total_lines
+                bus1553Container.rawLogTargetLine = ctx.record_line
+            }
 
             // Axis unit labels (parsed from log header)
             property string xUnit: ""
@@ -869,13 +888,18 @@ ApplicationWindow {
                     is1553 = (meta.format === "1553")
                     if (is1553) {
                         analysisData = graphManager.analyze1553(graphId)
-                        // Load first table page
-                        var rows = graphManager.get1553TablePage(graphId, 0, 100)
-                        bus1553Container.tableModel.clear()
-                        for (var r = 0; r < rows.length; r++) {
-                            bus1553Container.tableModel.append(rows[r])
+                        // Initialize HK navigator
+                        hkCount = analysisData.hk_count || 0
+                        if (hkCount > 0) {
+                            hkIndex = hkCount - 1
+                            loadHKSnapshot(hkIndex)
+                            hkTimeSeries = graphManager.getHKTimeSeries(graphId, 500)
+                        } else {
+                            hkIndex = -1
+                            hkSnapshot = null
+                            hkFieldsModel.clear()
+                            hkTimeSeries = null
                         }
-                        bus1553Container.tablePage1553 = 0
                     } else {
                         zoomXMin = NaN; zoomXMax = NaN
                         zoomYMin = NaN; zoomYMax = NaN
@@ -2066,10 +2090,9 @@ ApplicationWindow {
                     clip: true
                     visible: panel.is1553
 
-                    property int currentTab: 0   // 0=Stats, 1=Changes, 2=Table
-                    property int tablePage1553: 0
-                    property alias tableModel: tableModel1553
-                    ListModel { id: tableModel1553 }
+                    property int currentTab: 0   // 0=Telemetry, 1=Raw Log
+                    property int rawLogTotalLines: 0
+                    property int rawLogTargetLine: 0  // line to scroll to when syncing
 
                     ColumnLayout {
                         anchors.fill: parent
@@ -2083,25 +2106,22 @@ ApplicationWindow {
 
                             Repeater {
                                 model: [
-                                    { label: tr("tab_stats"), icon: "fa5s.chart-pie" },
-                                    { label: tr("tab_changes"), icon: "fa5s.exchange-alt" },
-                                    { label: tr("tab_table"), icon: "fa5s.table" }
+                                    { label: tr("tab_telemetry"), icon: "fa5s.satellite-dish" },
+                                    { label: tr("tab_raw_log"), icon: "fa5s.file-code" }
                                 ]
 
                                 Rectangle {
                                     required property var modelData
                                     required property int index
-                                    width: Math.max(tabLabel.implicitWidth + 48, 100)
-                                    height: 36
-                                    radius: 8
+                                    width: Math.max(tabLbl.implicitWidth + 48, 110)
+                                    height: 36; radius: 8
                                     color: bus1553Container.currentTab === index ? (colors.accent || "#06b6d4") + "30"
-                                         : tabMouse.containsMouse ? (colors.hover || "#334155") : "transparent"
+                                         : tabMa.containsMouse ? (colors.hover || "#334155") : "transparent"
                                     border.color: bus1553Container.currentTab === index ? (colors.accent || "#06b6d4") : "transparent"
                                     border.width: 1
 
                                     Row {
-                                        anchors.centerIn: parent
-                                        spacing: 6
+                                        anchors.centerIn: parent; spacing: 6
                                         Image {
                                             source: iconSource(modelData.icon,
                                                 bus1553Container.currentTab === index ? (colors.accent || "#06b6d4") : (colors.textSecondary || "#94a3b8"), 13)
@@ -2109,29 +2129,26 @@ ApplicationWindow {
                                             anchors.verticalCenter: parent.verticalCenter
                                         }
                                         Text {
-                                            id: tabLabel
-                                            text: modelData.label
+                                            id: tabLbl; text: modelData.label
                                             color: bus1553Container.currentTab === index ? (colors.accent || "#06b6d4") : (colors.textSecondary || "#94a3b8")
                                             font.pixelSize: 13; font.bold: bus1553Container.currentTab === index
                                             anchors.verticalCenter: parent.verticalCenter
                                         }
                                     }
                                     MouseArea {
-                                        id: tabMouse
-                                        anchors.fill: parent; hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: bus1553Container.currentTab = index
+                                        id: tabMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            bus1553Container.currentTab = index
+                                            if (index === 1) rawLogViewer.syncToHK()
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        Rectangle {
-                            Layout.fillWidth: true; height: 1
-                            color: colors.border || "#334155"
-                        }
+                        Rectangle { Layout.fillWidth: true; height: 1; color: colors.border || "#334155" }
 
-                        // ── TAB 0: Stats ──
+                        // ── TAB 0: Telemetry ──
                         Flickable {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
@@ -2171,8 +2188,7 @@ ApplicationWindow {
                                                 { label: tr("max_dt"), value: s.max_dt.toFixed(6) + " s", ico: "fa5s.arrow-up" },
                                                 { label: tr("errors_label"), value: s.errors.toString(), ico: "fa5s.exclamation-circle" },
                                                 { label: tr("warnings_label"), value: s.warnings.toString(), ico: "fa5s.exclamation-triangle" },
-                                                { label: tr("total_changes_label"), value: (panel.analysisData.total_changes || 0).toString(), ico: "fa5s.exchange-alt" },
-                                                { label: tr("data_words"), value: s.word_count.toString(), ico: "fa5s.microchip" }
+                                                { label: tr("total_changes_label"), value: (panel.analysisData.total_changes || 0).toString(), ico: "fa5s.exchange-alt" }
                                             ]
                                         }
 
@@ -2252,167 +2268,386 @@ ApplicationWindow {
                                     }
                                 }
 
-                                // Word ranges
-                                Text {
-                                    text: tr("word_ranges")
-                                    color: colors.text || "#e2e8f0"
-                                    font.pixelSize: 14; font.bold: true
-                                    Layout.topMargin: 4
-                                }
+                                // ICD Decoded Telemetry Navigator
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    height: hkNavContent.implicitHeight + 16
+                                    radius: 10
+                                    color: (colors.surface || "#282840")
+                                    border.color: (colors.accent || "#06b6d4") + "40"
+                                    border.width: 1
+                                    visible: panel.hkCount > 0
+                                    Layout.topMargin: 8
 
-                                Repeater {
-                                    model: (panel.analysisData && panel.analysisData.stats) ? panel.analysisData.stats.word_ranges : []
+                                    ColumnLayout {
+                                        id: hkNavContent
+                                        anchors.fill: parent; anchors.margins: 8
+                                        spacing: 6
 
-                                    Rectangle {
-                                        required property var modelData
-                                        Layout.fillWidth: true
-                                        height: 36; radius: 8
-                                        color: colors.surface || "#282840"
-
+                                        // Title + record info
                                         RowLayout {
-                                            anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12
+                                            Layout.fillWidth: true
+                                            spacing: 8
+
+                                            Image {
+                                                source: iconSource("fa5s.satellite-dish", colors.accent || "#06b6d4", 15)
+                                                sourceSize: Qt.size(15, 15); smooth: true
+                                            }
                                             Text {
-                                                text: "Word " + modelData.word
+                                                text: tr("decoded_telemetry")
                                                 color: colors.text || "#e2e8f0"
-                                                font.pixelSize: 13; font.bold: true
+                                                font.pixelSize: 14; font.bold: true
                                             }
-                                            Text {
-                                                text: modelData.unique + " " + tr("unique_values")
-                                                color: colors.textSecondary || "#94a3b8"
-                                                font.pixelSize: 12
-                                                Layout.fillWidth: true
-                                            }
-                                            Text {
-                                                text: modelData.values.join(", ")
-                                                color: colors.accent || "#06b6d4"
-                                                font.pixelSize: 11; font.family: "Consolas"
-                                                elide: Text.ElideRight
-                                                Layout.maximumWidth: 300
+                                            Item { Layout.fillWidth: true }
+                                            // Record badge
+                                            Rectangle {
+                                                width: recBadgeText.implicitWidth + 14; height: 22; radius: 6
+                                                color: (colors.accent || "#06b6d4") + "20"
+                                                visible: panel.hkSnapshot !== null
+                                                Text {
+                                                    id: recBadgeText; anchors.centerIn: parent
+                                                    text: panel.hkSnapshot ? ("#" + panel.hkSnapshot.record + "  " + panel.hkSnapshot.time_str) : ""
+                                                    color: colors.accent || "#06b6d4"
+                                                    font.pixelSize: 11; font.family: "Consolas"; font.bold: true
+                                                }
                                             }
                                         }
-                                    }
-                                }
 
-                                Item { height: 8 }
-                            }
-                        }
-
-                        // ── TAB 1: Changes ──
-                        Flickable {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            visible: bus1553Container.currentTab === 1
-                            contentHeight: changesCol.height
-                            clip: true
-                            boundsBehavior: Flickable.StopAtBounds
-
-                            ScrollBar.vertical: ScrollBar {
-                                policy: ScrollBar.AsNeeded
-                                contentItem: Rectangle { implicitWidth: 4; radius: 2; color: colors.textSecondary || "#94a3b8"; opacity: 0.4 }
-                            }
-
-                            ColumnLayout {
-                                id: changesCol
-                                width: parent.width
-                                spacing: 4
-
-                                Item { height: 4 }
-
-                                Text {
-                                    text: {
-                                        var total = panel.analysisData ? (panel.analysisData.total_changes || 0) : 0
-                                        var shown = panel.analysisData ? (panel.analysisData.changes || []).length : 0
-                                        return tr("changes_header").replace("{total}", total).replace("{shown}", shown)
-                                    }
-                                    color: colors.textSecondary || "#94a3b8"
-                                    font.pixelSize: 12
-                                }
-
-                                Repeater {
-                                    model: (panel.analysisData) ? panel.analysisData.changes : []
-
-                                    Rectangle {
-                                        required property var modelData
-                                        required property int index
-                                        Layout.fillWidth: true
-                                        height: changeContent.implicitHeight + 16
-                                        radius: 8
-                                        color: index % 2 === 0 ? (colors.surface || "#282840") : "transparent"
-
-                                        ColumnLayout {
-                                            id: changeContent
-                                            anchors.left: parent.left; anchors.right: parent.right
-                                            anchors.margins: 10
-                                            anchors.verticalCenter: parent.verticalCenter
+                                        // Navigation bar: |< < slider > >|
+                                        RowLayout {
+                                            Layout.fillWidth: true
                                             spacing: 4
 
-                                            RowLayout {
-                                                spacing: 8
-                                                Rectangle {
-                                                    width: recLabel.implicitWidth + 12; height: 22; radius: 6
-                                                    color: (colors.accent || "#06b6d4") + "25"
-                                                    Text {
-                                                        id: recLabel; anchors.centerIn: parent
-                                                        text: "#" + modelData.record
-                                                        color: colors.accent || "#06b6d4"
-                                                        font.pixelSize: 11; font.bold: true; font.family: "Consolas"
-                                                    }
+                                            // First
+                                            Rectangle {
+                                                width: 28; height: 28; radius: 6
+                                                color: hkFirstMa.containsMouse ? (colors.hover || "#334155") : "transparent"
+                                                Image {
+                                                    anchors.centerIn: parent
+                                                    source: iconSource("fa5s.step-backward", panel.hkIndex > 0 ? (colors.text || "#e2e8f0") : (colors.textSecondary || "#94a3b8"), 12)
+                                                    sourceSize: Qt.size(12, 12); smooth: true
                                                 }
-                                                Text {
-                                                    text: modelData.time_str
-                                                    color: colors.textSecondary || "#94a3b8"
-                                                    font.pixelSize: 12; font.family: "Consolas"
-                                                }
-                                                Text {
-                                                    text: modelData.msg
-                                                    color: colors.text || "#e2e8f0"
-                                                    font.pixelSize: 12
+                                                MouseArea {
+                                                    id: hkFirstMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                    onClicked: { if (panel.hkIndex > 0) { panel.hkIndex = 0; hkSlider.value = 0; panel.loadHKSnapshot(0) } }
                                                 }
                                             }
-
-                                            // Diff details
-                                            Flow {
-                                                Layout.fillWidth: true
-                                                spacing: 6
-
-                                                Repeater {
-                                                    model: modelData.diffs
-
-                                                    Rectangle {
-                                                        required property var modelData
-                                                        width: diffRow.implicitWidth + 12
-                                                        height: 24; radius: 6
-                                                        color: (colors.danger || "#ef4444") + "15"
-
-                                                        Row {
-                                                            id: diffRow
-                                                            anchors.centerIn: parent; spacing: 4
-                                                            Text {
-                                                                text: "W" + modelData.word + ":"
-                                                                color: colors.textSecondary || "#94a3b8"
-                                                                font.pixelSize: 11; font.family: "Consolas"
-                                                            }
-                                                            Text {
-                                                                text: modelData.old
-                                                                color: colors.danger || "#ef4444"
-                                                                font.pixelSize: 11; font.family: "Consolas"
-                                                                font.strikeout: true
-                                                            }
-                                                            Text {
-                                                                text: "→"
-                                                                color: colors.textSecondary || "#94a3b8"
-                                                                font.pixelSize: 11
-                                                            }
-                                                            Text {
-                                                                text: modelData["new"]
-                                                                color: "#10b981"
-                                                                font.pixelSize: 11; font.family: "Consolas"
-                                                                font.bold: true
-                                                            }
+                                            // Prev
+                                            Rectangle {
+                                                width: 28; height: 28; radius: 6
+                                                color: hkPrevMa.containsMouse ? (colors.hover || "#334155") : "transparent"
+                                                Image {
+                                                    anchors.centerIn: parent
+                                                    source: iconSource("fa5s.chevron-left", panel.hkIndex > 0 ? (colors.text || "#e2e8f0") : (colors.textSecondary || "#94a3b8"), 12)
+                                                    sourceSize: Qt.size(12, 12); smooth: true
+                                                }
+                                                MouseArea {
+                                                    id: hkPrevMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                    onClicked: {
+                                                        if (panel.hkIndex > 0) {
+                                                            panel.hkIndex--
+                                                            hkSlider.value = panel.hkIndex
+                                                            panel.loadHKSnapshot(panel.hkIndex)
                                                         }
                                                     }
                                                 }
                                             }
+
+                                            // Slider
+                                            Slider {
+                                                id: hkSlider
+                                                Layout.fillWidth: true
+                                                from: 0; to: Math.max(panel.hkCount - 1, 0)
+                                                stepSize: 1
+                                                value: panel.hkIndex
+                                                snapMode: Slider.SnapAlways
+
+                                                background: Rectangle {
+                                                    x: hkSlider.leftPadding
+                                                    y: hkSlider.topPadding + hkSlider.availableHeight / 2 - height / 2
+                                                    width: hkSlider.availableWidth; height: 4; radius: 2
+                                                    color: colors.border || "#334155"
+
+                                                    Rectangle {
+                                                        width: hkSlider.visualPosition * parent.width; height: parent.height; radius: 2
+                                                        color: colors.accent || "#06b6d4"
+                                                    }
+                                                }
+                                                handle: Rectangle {
+                                                    x: hkSlider.leftPadding + hkSlider.visualPosition * (hkSlider.availableWidth - width)
+                                                    y: hkSlider.topPadding + hkSlider.availableHeight / 2 - height / 2
+                                                    width: 16; height: 16; radius: 8
+                                                    color: hkSlider.pressed ? Qt.lighter(colors.accent || "#06b6d4", 1.2) : (colors.accent || "#06b6d4")
+                                                    border.color: colors.background || "#1e1e2e"; border.width: 2
+                                                }
+
+                                                onMoved: {
+                                                    var idx = Math.round(value)
+                                                    if (idx !== panel.hkIndex) {
+                                                        panel.hkIndex = idx
+                                                        panel.loadHKSnapshot(idx)
+                                                    }
+                                                }
+                                            }
+
+                                            // Next
+                                            Rectangle {
+                                                width: 28; height: 28; radius: 6
+                                                color: hkNextMa.containsMouse ? (colors.hover || "#334155") : "transparent"
+                                                Image {
+                                                    anchors.centerIn: parent
+                                                    source: iconSource("fa5s.chevron-right", panel.hkIndex < panel.hkCount - 1 ? (colors.text || "#e2e8f0") : (colors.textSecondary || "#94a3b8"), 12)
+                                                    sourceSize: Qt.size(12, 12); smooth: true
+                                                }
+                                                MouseArea {
+                                                    id: hkNextMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                    onClicked: {
+                                                        if (panel.hkIndex < panel.hkCount - 1) {
+                                                            panel.hkIndex++
+                                                            hkSlider.value = panel.hkIndex
+                                                            panel.loadHKSnapshot(panel.hkIndex)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            // Last
+                                            Rectangle {
+                                                width: 28; height: 28; radius: 6
+                                                color: hkLastMa.containsMouse ? (colors.hover || "#334155") : "transparent"
+                                                Image {
+                                                    anchors.centerIn: parent
+                                                    source: iconSource("fa5s.step-forward", panel.hkIndex < panel.hkCount - 1 ? (colors.text || "#e2e8f0") : (colors.textSecondary || "#94a3b8"), 12)
+                                                    sourceSize: Qt.size(12, 12); smooth: true
+                                                }
+                                                MouseArea {
+                                                    id: hkLastMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                    onClicked: {
+                                                        var last = panel.hkCount - 1
+                                                        if (panel.hkIndex < last) {
+                                                            panel.hkIndex = last
+                                                            hkSlider.value = last
+                                                            panel.loadHKSnapshot(last)
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            // Position label
+                                            Text {
+                                                text: (panel.hkIndex + 1) + " / " + panel.hkCount
+                                                color: colors.textSecondary || "#94a3b8"
+                                                font.pixelSize: 11; font.family: "Consolas"
+                                                Layout.preferredWidth: 80
+                                                horizontalAlignment: Text.AlignRight
+                                            }
+                                        }
+
+
+                                    }
+                                }
+
+                                // Decoded HK fields from current snapshot
+                                Repeater {
+                                    model: hkFieldsModel
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 0
+
+                                        Rectangle {
+                                            id: fieldCard
+                                            Layout.fillWidth: true
+                                            height: 38; radius: 8
+                                            color: model.changed ? (colors.danger || "#ef4444") + "18" : (colors.surface || "#282840")
+                                            border.color: model.changed ? (colors.danger || "#ef4444") + "50" : "transparent"
+                                            border.width: model.changed ? 1 : 0
+
+                                            RowLayout {
+                                                anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12
+                                                spacing: 8
+
+                                                // Change indicator dot
+                                                Rectangle {
+                                                    width: 6; height: 6; radius: 3
+                                                    color: model.changed ? (colors.danger || "#ef4444") : "transparent"
+                                                    Layout.alignment: Qt.AlignVCenter
+                                                }
+
+                                                Text {
+                                                    text: model.name
+                                                    color: colors.text || "#e2e8f0"
+                                                    font.pixelSize: 13; font.bold: true
+                                                    Layout.preferredWidth: 210
+                                                    elide: Text.ElideRight
+                                                }
+                                                Text {
+                                                    text: model.value
+                                                    color: model.type === "flag"
+                                                           ? (model.value === "YES" ? (colors.danger || "#ef4444") : "#10b981")
+                                                           : model.type === "enum"
+                                                             ? (colors.accent || "#06b6d4")
+                                                             : (colors.text || "#e2e8f0")
+                                                    font.pixelSize: 13; font.bold: true
+                                                    font.family: "Consolas"
+                                                    Layout.fillWidth: true
+                                                }
+
+                                                // Type badge
+                                                Rectangle {
+                                                    width: typeBadge.implicitWidth + 10; height: 20; radius: 4
+                                                    color: model.type === "enum" ? (colors.accent || "#06b6d4") + "20"
+                                                         : model.type === "flag" ? "#f59e0b20"
+                                                         : "#10b98120"
+                                                    Text {
+                                                        id: typeBadge; anchors.centerIn: parent
+                                                        text: model.type === "enum" ? "ENUM" : model.type === "flag" ? "FLAG" : "NUM"
+                                                        color: model.type === "enum" ? (colors.accent || "#06b6d4")
+                                                             : model.type === "flag" ? "#f59e0b"
+                                                             : "#10b981"
+                                                        font.pixelSize: 9; font.bold: true
+                                                    }
+                                                }
+
+                                                Rectangle {
+                                                    width: rawHexLabel2.implicitWidth + 12; height: 22; radius: 6
+                                                    color: (colors.textSecondary || "#94a3b8") + "20"
+                                                    Text {
+                                                        id: rawHexLabel2; anchors.centerIn: parent
+                                                        text: model.raw_hex
+                                                        color: colors.textSecondary || "#94a3b8"
+                                                        font.pixelSize: 10; font.family: "Consolas"
+                                                    }
+                                                }
+                                            }
+
+                                            MouseArea {
+                                                id: fieldHoverArea
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                            }
+
+                                            ToolTip {
+                                                visible: fieldHoverArea.containsMouse
+                                                text: model.tooltip || ""
+                                                delay: 300
+                                                contentItem: Text {
+                                                    text: model.tooltip || ""
+                                                    color: colors.text || "#e2e8f0"
+                                                    font.pixelSize: 12; font.family: "Consolas"
+                                                    lineHeight: 1.3
+                                                }
+                                                background: Rectangle {
+                                                    color: colors.surface || "#282840"
+                                                    border.color: colors.border || "#334155"
+                                                    border.width: 1; radius: 8
+                                                }
+                                            }
+                                        }
+
+                                        // Sparkline
+                                        Canvas {
+                                            id: sparkCanvas
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: 32
+                                            Layout.leftMargin: 4; Layout.rightMargin: 4
+
+                                            property int fieldIndex: model.index
+                                            property real cursorPos: panel.hkCount > 1 ? panel.hkIndex / (panel.hkCount - 1) : 0.5
+
+                                            onCursorPosChanged: requestPaint()
+
+                                            onPaint: {
+                                                var ctx = getContext("2d")
+                                                var w = width, h = height
+                                                ctx.clearRect(0, 0, w, h)
+
+                                                var ts = panel.hkTimeSeries
+                                                if (!ts || !ts.series || fieldIndex >= ts.series.length) return
+
+                                                var serie = ts.series[fieldIndex]
+                                                var vals = serie.values
+                                                var n = vals.length
+                                                if (n < 2) return
+
+                                                // Find min/max for scaling
+                                                var vmin = vals[0], vmax = vals[0]
+                                                for (var i = 1; i < n; i++) {
+                                                    if (vals[i] < vmin) vmin = vals[i]
+                                                    if (vals[i] > vmax) vmax = vals[i]
+                                                }
+                                                var range = vmax - vmin
+                                                if (range === 0) range = 1
+
+                                                var pad = 3
+                                                var plotH = h - pad * 2
+                                                var plotW = w - 2
+
+                                                // Draw sparkline
+                                                var accentColor = colors.accent || "#06b6d4"
+
+                                                // Fill area under curve
+                                                ctx.fillStyle = accentColor + "18"
+                                                ctx.beginPath()
+                                                ctx.moveTo(1, h - pad)
+                                                var fillPrevY = pad + plotH
+                                                for (var j = 0; j < n; j++) {
+                                                    var px = 1 + (j / (n - 1)) * plotW
+                                                    var py = pad + plotH - ((vals[j] - vmin) / range) * plotH
+                                                    if (serie.type === "flag" || serie.type === "enum") {
+                                                        if (j > 0) ctx.lineTo(px, fillPrevY)
+                                                        ctx.lineTo(px, py)
+                                                        fillPrevY = py
+                                                    } else {
+                                                        ctx.lineTo(px, py)
+                                                    }
+                                                }
+                                                ctx.lineTo(1 + plotW, h - pad)
+                                                ctx.closePath()
+                                                ctx.fill()
+
+                                                // Draw line
+                                                ctx.strokeStyle = accentColor
+                                                ctx.lineWidth = 1.2
+                                                ctx.beginPath()
+                                                var prevLy = pad + plotH
+                                                for (var k = 0; k < n; k++) {
+                                                    var lx = 1 + (k / (n - 1)) * plotW
+                                                    var ly = pad + plotH - ((vals[k] - vmin) / range) * plotH
+                                                    if (serie.type === "flag" || serie.type === "enum") {
+                                                        if (k > 0) {
+                                                            ctx.lineTo(lx, prevLy)
+                                                        }
+                                                        if (k === 0) ctx.moveTo(lx, ly)
+                                                        else ctx.lineTo(lx, ly)
+                                                        prevLy = ly
+                                                    } else {
+                                                        if (k === 0) ctx.moveTo(lx, ly)
+                                                        else ctx.lineTo(lx, ly)
+                                                    }
+                                                }
+                                                ctx.stroke()
+
+                                                // Cursor line
+                                                var cx = 1 + cursorPos * plotW
+                                                ctx.strokeStyle = (colors.danger || "#ef4444")
+                                                ctx.lineWidth = 1.5
+                                                ctx.beginPath()
+                                                ctx.moveTo(cx, 0)
+                                                ctx.lineTo(cx, h)
+                                                ctx.stroke()
+
+                                                // Cursor dot
+                                                var ci_idx = Math.round(cursorPos * (n - 1))
+                                                if (ci_idx >= 0 && ci_idx < n) {
+                                                    var dotY = pad + plotH - ((vals[ci_idx] - vmin) / range) * plotH
+                                                    ctx.fillStyle = colors.danger || "#ef4444"
+                                                    ctx.beginPath()
+                                                    ctx.arc(cx, dotY, 3, 0, 2 * Math.PI)
+                                                    ctx.fill()
+                                                }
+                                            }
+
+                                            Component.onCompleted: requestPaint()
                                         }
                                     }
                                 }
@@ -2421,87 +2656,176 @@ ApplicationWindow {
                             }
                         }
 
-                        // ── TAB 2: Table ──
-                        ColumnLayout {
+                        // ── TAB 1: Raw Log Viewer ──
+                        Item {
+                            id: rawLogViewer
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            visible: bus1553Container.currentTab === 2
-                            spacing: 0
+                            visible: bus1553Container.currentTab === 1
 
-                            // Table header
+                            property int targetLine: bus1553Container.rawLogTargetLine
+
+                            function syncToHK() {
+                                if (panel.hkIndex >= 0 && panel.hkCount > 0) {
+                                    var ctx = graphManager.getRawLogContext(panel.graphId, panel.hkIndex)
+                                    bus1553Container.rawLogTotalLines = ctx.total_lines
+                                    bus1553Container.rawLogTargetLine = ctx.record_line
+                                    rawLogListView.positionViewAtIndex(Math.max(0, ctx.record_line - 2), ListView.Beginning)
+                                }
+                            }
+
+                            onTargetLineChanged: {
+                                if (visible) {
+                                    rawLogListView.positionViewAtIndex(Math.max(0, targetLine - 2), ListView.Beginning)
+                                }
+                            }
+
+                            // Header bar with line info
                             Rectangle {
-                                Layout.fillWidth: true
+                                id: rawLogHeader
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
                                 height: 32; radius: 4
                                 color: colors.surface || "#282840"
 
                                 RowLayout {
-                                    anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
-                                    spacing: 4
-                                    Text { text: "#"; color: colors.textSecondary || "#94a3b8"; font.pixelSize: 11; font.bold: true; Layout.preferredWidth: 50 }
-                                    Text { text: tr("col_time"); color: colors.textSecondary || "#94a3b8"; font.pixelSize: 11; font.bold: true; Layout.preferredWidth: 110 }
-                                    Text { text: "dT"; color: colors.textSecondary || "#94a3b8"; font.pixelSize: 11; font.bold: true; Layout.preferredWidth: 80 }
-                                    Text { text: "Msg"; color: colors.textSecondary || "#94a3b8"; font.pixelSize: 11; font.bold: true; Layout.preferredWidth: 120 }
-                                    Text { text: tr("data_words"); color: colors.textSecondary || "#94a3b8"; font.pixelSize: 11; font.bold: true; Layout.fillWidth: true }
+                                    anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+                                    spacing: 8
+
+                                    Image {
+                                        source: iconSource("fa5s.file-code", colors.accent || "#06b6d4", 13)
+                                        sourceSize: Qt.size(13, 13); smooth: true
+                                    }
+                                    Text {
+                                        text: tr("tab_raw_log")
+                                        color: colors.text || "#e2e8f0"
+                                        font.pixelSize: 13; font.bold: true
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    Text {
+                                        text: tr("raw_line") + " " + (bus1553Container.rawLogTargetLine + 1) + " / " + bus1553Container.rawLogTotalLines
+                                        color: colors.textSecondary || "#94a3b8"
+                                        font.pixelSize: 11; font.family: "Consolas"
+                                    }
+                                    // Record badge
+                                    Rectangle {
+                                        visible: panel.hkSnapshot !== null
+                                        width: rawRecBadge.implicitWidth + 14; height: 22; radius: 6
+                                        color: (colors.accent || "#06b6d4") + "20"
+                                        Text {
+                                            id: rawRecBadge; anchors.centerIn: parent
+                                            text: panel.hkSnapshot ? ("HK #" + panel.hkSnapshot.record + "  " + panel.hkSnapshot.time_str) : ""
+                                            color: colors.accent || "#06b6d4"
+                                            font.pixelSize: 11; font.family: "Consolas"; font.bold: true
+                                        }
+                                    }
                                 }
                             }
 
-                            // Table body
+                            // Raw log body
                             ListView {
-                                id: tableListView1553
-                                Layout.fillWidth: true
-                                Layout.fillHeight: true
-                                model: tableModel1553
+                                id: rawLogListView
+                                anchors.left: parent.left; anchors.right: parent.right
+                                anchors.top: rawLogHeader.bottom; anchors.topMargin: 2
+                                anchors.bottom: parent.bottom
                                 clip: true
                                 boundsBehavior: Flickable.StopAtBounds
+                                model: bus1553Container.rawLogTotalLines
+                                cacheBuffer: 2000
 
                                 delegate: Rectangle {
-                                    width: tableListView1553.width
-                                    height: 30
-                                    color: index % 2 === 0 ? "transparent" : (colors.surface || "#282840") + "40"
+                                    id: rawLineDelegate
+                                    required property int index
+                                    width: rawLogListView.width
+                                    height: 20
+
+                                    // Lazy-load line data
+                                    property var lineData: null
+                                    property bool isTarget: index === bus1553Container.rawLogTargetLine
+                                    property bool isHK: lineData ? lineData.is_hk : false
+                                    property bool isRecStart: lineData ? lineData.is_record_start : false
+
+                                    color: isTarget ? (colors.accent || "#06b6d4") + "30"
+                                         : isHK && isRecStart ? (colors.accent || "#06b6d4") + "10"
+                                         : isRecStart ? (colors.surface || "#282840") + "60"
+                                         : "transparent"
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: {
+                                            bus1553Container.rawLogTargetLine = index;
+                                            // Buscar el HK index correspondiente a esta línea
+                                            var hkIdx = graphManager.getHKIndexFromRawLine(panel.graphId, index);
+                                            if (hkIdx >= 0) {
+                                                panel.hkIndex = hkIdx;
+                                                // Sincronizar la vista principal
+                                                if (typeof panel.loadHKSnapshot === "function") {
+                                                    panel.loadHKSnapshot(hkIdx);
+                                                }
+                                            }
+                                        }
+                                        cursorShape: Qt.PointingHandCursor
+                                    }
+
+                                    Component.onCompleted: {
+                                        var lines = graphManager.getRawLogPage(panel.graphId, index, 1)
+                                        if (lines.length > 0) lineData = lines[0]
+                                    }
 
                                     RowLayout {
-                                        anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
-                                        spacing: 4
-                                        Text { text: model.record.toString(); color: colors.accent || "#06b6d4"; font.pixelSize: 11; font.family: "Consolas"; Layout.preferredWidth: 50 }
-                                        Text { text: model.time_str; color: colors.text || "#e2e8f0"; font.pixelSize: 11; font.family: "Consolas"; Layout.preferredWidth: 110 }
-                                        Text { text: model.dt_str; color: colors.textSecondary || "#94a3b8"; font.pixelSize: 11; font.family: "Consolas"; Layout.preferredWidth: 80 }
-                                        Text { text: model.msg; color: colors.text || "#e2e8f0"; font.pixelSize: 11; Layout.preferredWidth: 120; elide: Text.ElideRight }
-                                        Text { text: model.words; color: colors.accent || "#06b6d4"; font.pixelSize: 11; font.family: "Consolas"; Layout.fillWidth: true; elide: Text.ElideRight }
+                                        anchors.fill: parent; anchors.leftMargin: 6; anchors.rightMargin: 6
+                                        spacing: 8
+
+                                        // Line number
+                                        Text {
+                                            text: (index + 1).toString()
+                                            color: rawLineDelegate.isTarget ? (colors.accent || "#06b6d4")
+                                                 : (colors.textSecondary || "#94a3b8") + "80"
+                                            font.pixelSize: 11; font.family: "Consolas"
+                                            Layout.preferredWidth: 50
+                                            horizontalAlignment: Text.AlignRight
+                                        }
+
+                                        // Separator
+                                        Rectangle {
+                                            width: 1; Layout.fillHeight: true
+                                            Layout.topMargin: 3; Layout.bottomMargin: 3
+                                            color: (colors.border || "#334155") + "60"
+                                        }
+
+                                        // HK indicator
+                                        Rectangle {
+                                            width: 6; height: 6; radius: 3
+                                            color: rawLineDelegate.isHK && rawLineDelegate.isRecStart
+                                                   ? (colors.accent || "#06b6d4")
+                                                   : "transparent"
+                                            Layout.alignment: Qt.AlignVCenter
+                                        }
+
+                                        // Line text
+                                        Text {
+                                            text: rawLineDelegate.lineData ? rawLineDelegate.lineData.text : ""
+                                            color: rawLineDelegate.isTarget ? (colors.text || "#e2e8f0")
+                                                 : rawLineDelegate.isRecStart ? (colors.text || "#e2e8f0")
+                                                 : (colors.textSecondary || "#94a3b8")
+                                            font.pixelSize: 11; font.family: "Consolas"
+                                            font.bold: rawLineDelegate.isTarget || rawLineDelegate.isRecStart
+                                            Layout.fillWidth: true
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+
+                                    // Target line indicator bar
+                                    Rectangle {
+                                        visible: rawLineDelegate.isTarget
+                                        anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom
+                                        width: 3; radius: 1
+                                        color: colors.accent || "#06b6d4"
                                     }
                                 }
 
                                 ScrollBar.vertical: ScrollBar {
                                     policy: ScrollBar.AsNeeded
                                     contentItem: Rectangle { implicitWidth: 4; radius: 2; color: colors.textSecondary || "#94a3b8"; opacity: 0.4 }
-                                }
-
-                                // Lazy-load next page when scrolling near bottom
-                                onAtYEndChanged: {
-                                    if (atYEnd && tableModel1553.count > 0) {
-                                        bus1553Container.tablePage1553++
-                                        var rows = graphManager.get1553TablePage(panel.graphId, bus1553Container.tablePage1553, 100)
-                                        for (var r = 0; r < rows.length; r++) {
-                                            tableModel1553.append(rows[r])
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Page info bar
-                            Rectangle {
-                                Layout.fillWidth: true
-                                height: 28; radius: 4
-                                color: colors.surface || "#282840"
-
-                                RowLayout {
-                                    anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
-                                    Text {
-                                        text: tr("showing_records").replace("{count}", tableModel1553.count).replace("{total}",
-                                            panel.analysisData ? panel.analysisData.total_records : 0)
-                                        color: colors.textSecondary || "#94a3b8"
-                                        font.pixelSize: 11
-                                        Layout.fillWidth: true
-                                    }
                                 }
                             }
                         }

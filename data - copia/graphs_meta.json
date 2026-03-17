@@ -1,0 +1,41 @@
+{
+    "ac786b74": {
+        "name": "Scans_1_To_1257_Channels_1003 _To_8006",
+        "log_file": "c:/Users/joseaar/OneDrive - Cox/Escritorio/graficas/logs/ejemplo_corriente.csv",
+        "created_at": "2026-03-12T15:45:10.261876"
+    },
+    "32434f24": {
+        "name": "cosa",
+        "log_file": "C:/Users/joseaar/OneDrive - Cox/Escritorio/graficas/logs/Scans_1_To_1257_Channels_1003 _To_8006 .csv",
+        "columns": [
+            2,
+            8
+        ],
+        "created_at": "2026-03-12T15:59:20.138379"
+    },
+    "b6efa2a0": {
+        "name": "Temperature Cell 18",
+        "log_file": "C:/Users/joseaar/OneDrive - Cox/Escritorio/graficas/logs/[com COM15]  (2025-08-25_090839)  COM15.log",
+        "column": 118,
+        "created_at": "2026-03-16T08:04:13.899094",
+        "format": "com"
+    },
+    "0790a23e": {
+        "name": "Temperature Cell 23",
+        "log_file": "C:/Users/joseaar/OneDrive - Cox/Escritorio/graficas/logs/[com COM15]  (2025-08-25_090839)  COM15.log",
+        "column": 123,
+        "created_at": "2026-03-16T08:05:21.769049",
+        "format": "com"
+    },
+    "f200aba4": {
+        "name": "Scans_1_To_1257_Channels_1003 _To_8006",
+        "log_file": "C:/Users/joseaar/OneDrive - Cox/Escritorio/graficas/logs/Scans_1_To_1257_Channels_1003 _To_8006 .csv",
+        "created_at": "2026-03-16T08:25:47.519481"
+    },
+    "3889cc34": {
+        "name": "1553_CH0_2025-07-14_1230.25_USBCard1_Core A",
+        "log_file": "C:/Users/joseaar/OneDrive - Cox/Escritorio/graficas/logs/1553_CH0_2025-07-14_1230.25_USBCard1_Core A.XLS",
+        "created_at": "2026-03-16T13:02:49.771498",
+        "format": "1553"
+    }
+}
