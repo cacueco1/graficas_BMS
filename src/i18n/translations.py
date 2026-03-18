@@ -110,6 +110,21 @@ TRANSLATIONS = {
         "tab_raw_log": "Datos Crudos",
         "raw_line": "Línea",
 
+        # Notes
+        "notes": "Notas",
+        "new_note": "Nueva nota",
+        "note_name": "Nombre de la nota",
+        "delete_note": "Eliminar nota",
+        "confirm_delete_note": "¿Eliminar esta nota?",
+        "rename_note": "Renombrar nota",
+        "save_note": "Guardar",
+        "note_saved": "Nota guardada",
+        "view_edit": "Editar",
+        "view_preview": "Vista previa",
+        "view_split": "Ambas",
+        "no_notes": "Sin notas. Crea una nueva.",
+        "note_placeholder": "Escribe tu nota en Markdown...",
+
         # Status
         "loaded": "Cargado",
         "error": "Error",
@@ -222,6 +237,21 @@ TRANSLATIONS = {
         "tab_telemetry": "Telemetry",
         "tab_raw_log": "Raw Data",
         "raw_line": "Line",
+
+        # Notes
+        "notes": "Notes",
+        "new_note": "New note",
+        "note_name": "Note name",
+        "delete_note": "Delete note",
+        "confirm_delete_note": "Delete this note?",
+        "rename_note": "Rename note",
+        "save_note": "Save",
+        "note_saved": "Note saved",
+        "view_edit": "Edit",
+        "view_preview": "Preview",
+        "view_split": "Split",
+        "no_notes": "No notes. Create a new one.",
+        "note_placeholder": "Write your note in Markdown...",
 
         # Status
         "loaded": "Loaded",

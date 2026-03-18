@@ -32,6 +32,7 @@ from src.managers.settings_manager import SettingsManager
 from src.managers.graph_manager import GraphManager
 from src.managers.theme_manager import ThemeManager
 from src.managers.translation_manager import TranslationManager
+from src.managers.notes_manager import NotesManager
 from src.graph_widget_provider import GraphWidgetProvider, GraphImageProvider
 from src.icon_provider import IconProvider
 
@@ -50,6 +51,8 @@ def main():
     theme_mgr = ThemeManager(settings_mgr)
     translation_mgr = TranslationManager(settings_mgr)
     graph_mgr = GraphManager(settings_mgr, logs_dir)
+    notes_dir = os.path.join(EXE_DIR, "notes")
+    notes_mgr = NotesManager(notes_dir)
     graph_widget_provider = GraphWidgetProvider(graph_mgr)
 
     engine = QQmlApplicationEngine()
@@ -68,6 +71,7 @@ def main():
     ctx.setContextProperty("themeManager", theme_mgr)
     ctx.setContextProperty("translationManager", translation_mgr)
     ctx.setContextProperty("graphManager", graph_mgr)
+    ctx.setContextProperty("notesManager", notes_mgr)
     ctx.setContextProperty("graphWidgetProvider", graph_widget_provider)
 
     qml_path = os.path.join(BASE_DIR, "src", "qml", "Main.qml")

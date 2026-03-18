@@ -514,6 +514,56 @@ ApplicationWindow {
                     color: colors.border || "#334155"
                 }
 
+                // ── Notes Button ──
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 56
+                    color: notesArea.containsMouse ? (colors.hover || "#334155") : "transparent"
+                    Behavior on color { ColorAnimation { duration: 120 } }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: sidebarExpanded ? 16 : 0
+                        anchors.rightMargin: sidebarExpanded ? 16 : 0
+                        spacing: sidebarExpanded ? 12 : 0
+
+                        Behavior on anchors.leftMargin { NumberAnimation { duration: 250; easing.type: Easing.InOutCubic } }
+
+                        Item {
+                            Layout.preferredWidth: sidebarExpanded ? 22 : sidebar.width
+                            Layout.preferredHeight: 22
+                            Layout.alignment: Qt.AlignVCenter
+
+                            Behavior on Layout.preferredWidth { NumberAnimation { duration: 250; easing.type: Easing.InOutCubic } }
+
+                            Image {
+                                anchors.centerIn: parent
+                                source: iconSource("fa5s.sticky-note", colors.text || "#e2e8f0", 18)
+                                sourceSize: Qt.size(18, 18)
+                                smooth: true
+                            }
+                        }
+
+                        Text {
+                            text: tr("notes")
+                            color: colors.text || "#e2e8f0"
+                            font.pixelSize: 14
+                            Layout.fillWidth: true
+                            visible: sidebarExpanded
+                            opacity: sidebarExpanded ? 1 : 0
+                            Behavior on opacity { NumberAnimation { duration: 150 } }
+                        }
+                    }
+
+                    MouseArea {
+                        id: notesArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: notesDrawer.open()
+                    }
+                }
+
                 // ── Settings Button ──
                 Rectangle {
                     Layout.fillWidth: true
@@ -3613,6 +3663,664 @@ ApplicationWindow {
             Item { Layout.fillHeight: true }
         }
         }  // Flickable
+    }
+
+    // ═══════════════════════════════════════════
+    //  NOTES DRAWER
+    // ═══════════════════════════════════════════
+    Drawer {
+        id: notesDrawer
+        width: root.width
+        height: root.height
+        edge: Qt.LeftEdge
+
+        property var notesList: []
+        property int currentNoteIndex: -1
+        property string currentFilename: ""
+        property string currentContent: ""
+        property bool dirty: false
+        property bool isNewNote: false
+        property string viewMode: "preview"  // "edit", "preview", "split"
+
+        function refreshNotes() {
+            notesList = notesManager.listNotes()
+            if (notesList.length > 0 && currentNoteIndex < 0) {
+                openNote(0)
+            } else if (notesList.length === 0) {
+                currentNoteIndex = -1
+                currentFilename = ""
+                currentContent = ""
+                dirty = false
+            }
+        }
+
+        function openNote(idx, forceNew) {
+            if (dirty && currentFilename) {
+                notesManager.saveNote(currentFilename, noteEditArea.text)
+            }
+            currentNoteIndex = idx
+            var note = notesList[idx]
+            currentFilename = note.filename
+            currentContent = notesManager.readNote(note.filename)
+            noteEditArea.text = currentContent
+            dirty = false
+            isNewNote = forceNew === true
+            // Existing notes open in preview, new notes in split
+            viewMode = isNewNote ? "split" : "preview"
+            updatePreview()
+        }
+
+        function saveCurrentNote() {
+            if (currentFilename) {
+                notesManager.saveNote(currentFilename, noteEditArea.text)
+                currentContent = noteEditArea.text
+                dirty = false
+                showToast(tr("note_saved"))
+            }
+        }
+
+        function updatePreview() {
+            if (viewMode !== "edit") {
+                var html = notesManager.renderMarkdown(noteEditArea.text || "")
+                notePreview.text = html
+            }
+        }
+
+        onOpened: refreshNotes()
+
+        background: Rectangle {
+            color: colors.surface || "#282840"
+            Rectangle {
+                width: 1
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                color: colors.border || "#334155"
+            }
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 0
+            spacing: 0
+
+            // ── Header ──
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 56
+                color: (colors.background || "#1e1e2e") + "80"
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 16; anchors.rightMargin: 16
+                    spacing: 10
+
+                    Image {
+                        source: iconSource("fa5s.sticky-note", colors.accent || "#06b6d4", 22)
+                        sourceSize: Qt.size(22, 22); smooth: true
+                    }
+
+                    Text {
+                        text: tr("notes")
+                        color: colors.text || "#e2e8f0"
+                        font.pixelSize: 20; font.bold: true
+                        Layout.fillWidth: true
+                    }
+
+                    // View mode buttons
+                    Row {
+                        spacing: 4
+
+                        Repeater {
+                            model: [
+                                { key: "edit", icon: "fa5s.edit", label: "view_edit" },
+                                { key: "split", icon: "fa5s.columns", label: "view_split" },
+                                { key: "preview", icon: "fa5s.eye", label: "view_preview" }
+                            ]
+
+                            Rectangle {
+                                required property var modelData
+                                required property int index
+                                width: vmLabel.implicitWidth + 30; height: 28; radius: 6
+                                color: notesDrawer.viewMode === modelData.key
+                                       ? (colors.accent || "#06b6d4") + "30"
+                                       : vmHover.containsMouse ? (colors.hover || "#334155") : "transparent"
+                                border.color: notesDrawer.viewMode === modelData.key ? (colors.accent || "#06b6d4") : "transparent"
+                                border.width: notesDrawer.viewMode === modelData.key ? 1 : 0
+
+                                Row {
+                                    anchors.centerIn: parent; spacing: 5
+                                    Image {
+                                        source: iconSource(modelData.icon,
+                                                           notesDrawer.viewMode === modelData.key ? (colors.accent || "#06b6d4") : (colors.textSecondary || "#94a3b8"), 12)
+                                        sourceSize: Qt.size(12, 12); smooth: true
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                    Text {
+                                        id: vmLabel
+                                        text: tr(modelData.label)
+                                        color: notesDrawer.viewMode === modelData.key ? (colors.accent || "#06b6d4") : (colors.textSecondary || "#94a3b8")
+                                        font.pixelSize: 11; font.bold: notesDrawer.viewMode === modelData.key
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: vmHover
+                                    anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        notesDrawer.viewMode = modelData.key
+                                        notesDrawer.updatePreview()
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Save button
+                    Rectangle {
+                        width: saveNoteLabel.implicitWidth + 24; height: 28; radius: 6
+                        color: notesDrawer.dirty ? (colors.accent || "#06b6d4") : (colors.textSecondary || "#94a3b8") + "30"
+                        opacity: notesDrawer.dirty ? 1.0 : 0.5
+
+                        Row {
+                            anchors.centerIn: parent; spacing: 5
+                            Image {
+                                source: iconSource("fa5s.save", "#ffffff", 12)
+                                sourceSize: Qt.size(12, 12); smooth: true
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                            Text {
+                                id: saveNoteLabel
+                                text: tr("save_note")
+                                color: "#ffffff"
+                                font.pixelSize: 11; font.bold: true
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                            onClicked: notesDrawer.saveCurrentNote()
+                        }
+                    }
+
+                    // Close button
+                    Rectangle {
+                        width: 32; height: 32; radius: 8
+                        color: closeNotesHover.containsMouse ? (colors.hover || "#334155") : "transparent"
+
+                        Image {
+                            anchors.centerIn: parent
+                            source: iconSource("fa5s.times", colors.text || "#e2e8f0", 14)
+                            sourceSize: Qt.size(14, 14); smooth: true
+                        }
+
+                        MouseArea {
+                            id: closeNotesHover
+                            anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (notesDrawer.dirty) notesDrawer.saveCurrentNote()
+                                notesDrawer.close()
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; height: 1; color: colors.border || "#334155" }
+
+            // ── Body: Tabs on left + Editor/Preview on right ──
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 0
+
+                // ── Note Tabs (left panel) ──
+                Rectangle {
+                    Layout.preferredWidth: 180
+                    Layout.fillHeight: true
+                    color: (colors.background || "#1e1e2e") + "60"
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        spacing: 4
+
+                        // New note button
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 32
+                            radius: 6
+                            color: newNoteHover.containsMouse ? (colors.accent || "#06b6d4") + "30" : (colors.accent || "#06b6d4") + "15"
+                            border.color: (colors.accent || "#06b6d4") + "40"
+                            border.width: 1
+
+                            Row {
+                                anchors.centerIn: parent; spacing: 6
+                                Image {
+                                    source: iconSource("fa5s.plus", colors.accent || "#06b6d4", 11)
+                                    sourceSize: Qt.size(11, 11); smooth: true
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                                Text {
+                                    text: tr("new_note")
+                                    color: colors.accent || "#06b6d4"
+                                    font.pixelSize: 11; font.bold: true
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                            }
+
+                            MouseArea {
+                                id: newNoteHover
+                                anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: newNoteDialog.open()
+                            }
+                        }
+
+                        // Notes list
+                        ListView {
+                            id: notesListView
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            model: notesDrawer.notesList
+                            spacing: 2
+                            boundsBehavior: Flickable.StopAtBounds
+
+                            delegate: Rectangle {
+                                id: noteTab
+                                required property var modelData
+                                required property int index
+                                width: notesListView.width
+                                height: 36
+                                radius: 6
+                                color: index === notesDrawer.currentNoteIndex
+                                       ? (colors.accent || "#06b6d4") + "25"
+                                       : noteTabHover.containsMouse ? (colors.hover || "#334155") : "transparent"
+                                border.color: index === notesDrawer.currentNoteIndex ? (colors.accent || "#06b6d4") + "60" : "transparent"
+                                border.width: index === notesDrawer.currentNoteIndex ? 1 : 0
+
+                                RowLayout {
+                                    anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 4
+                                    spacing: 4
+
+                                    Image {
+                                        source: iconSource("fa5s.file-alt",
+                                                           index === notesDrawer.currentNoteIndex ? (colors.accent || "#06b6d4") : (colors.textSecondary || "#94a3b8"), 11)
+                                        sourceSize: Qt.size(11, 11); smooth: true
+                                    }
+
+                                    Text {
+                                        text: noteTab.modelData.name
+                                        color: index === notesDrawer.currentNoteIndex ? (colors.text || "#e2e8f0") : (colors.textSecondary || "#94a3b8")
+                                        font.pixelSize: 12
+                                        font.bold: index === notesDrawer.currentNoteIndex
+                                        Layout.fillWidth: true
+                                        elide: Text.ElideRight
+                                    }
+
+                                    // Delete button
+                                    Rectangle {
+                                        width: 20; height: 20; radius: 4
+                                        color: delNoteHover.containsMouse ? (colors.danger || "#ef4444") + "30" : "transparent"
+                                        visible: noteTabHover.containsMouse || index === notesDrawer.currentNoteIndex
+
+                                        Image {
+                                            anchors.centerIn: parent
+                                            source: iconSource("fa5s.trash-alt", colors.danger || "#ef4444", 9)
+                                            sourceSize: Qt.size(9, 9); smooth: true
+                                        }
+
+                                        MouseArea {
+                                            id: delNoteHover
+                                            anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                deleteNoteDialog.noteFilename = noteTab.modelData.filename
+                                                deleteNoteDialog.noteName = noteTab.modelData.name
+                                                deleteNoteDialog.open()
+                                            }
+                                        }
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: noteTabHover
+                                    anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                    z: -1
+                                    onClicked: notesDrawer.openNote(index)
+                                }
+                            }
+                        }
+
+                        // Empty state
+                        Text {
+                            visible: notesDrawer.notesList.length === 0
+                            text: tr("no_notes")
+                            color: colors.textSecondary || "#94a3b8"
+                            font.pixelSize: 12; font.italic: true
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            Layout.topMargin: 20
+                        }
+                    }
+                }
+
+                // Vertical separator
+                Rectangle {
+                    Layout.preferredWidth: 1
+                    Layout.fillHeight: true
+                    color: colors.border || "#334155"
+                }
+
+                // ── Editor + Preview area ──
+                Item {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+
+                    RowLayout {
+                        anchors.fill: parent
+                        spacing: 0
+
+                        // ── Editor pane ──
+                        Rectangle {
+                            Layout.fillHeight: true
+                            Layout.fillWidth: notesDrawer.viewMode !== "preview"
+                            Layout.preferredWidth: notesDrawer.viewMode === "split" ? parent.width / 2 : parent.width
+                            visible: notesDrawer.viewMode !== "preview"
+                            color: colors.background || "#1e1e2e"
+
+                            Flickable {
+                                id: editorFlickable
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                contentHeight: noteEditArea.implicitHeight
+                                clip: true
+                                boundsBehavior: Flickable.StopAtBounds
+                                flickableDirection: Flickable.VerticalFlick
+
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
+
+                                TextEdit {
+                                    id: noteEditArea
+                                    width: editorFlickable.width
+                                    wrapMode: TextEdit.Wrap
+                                    color: colors.text || "#e2e8f0"
+                                    selectionColor: (colors.accent || "#06b6d4") + "60"
+                                    selectedTextColor: colors.text || "#e2e8f0"
+                                    font.pixelSize: 13
+                                    font.family: "Consolas"
+                                    selectByMouse: true
+                                    text: notesDrawer.currentContent
+
+                                    onTextChanged: {
+                                        if (text !== notesDrawer.currentContent) {
+                                            notesDrawer.dirty = true
+                                        }
+                                        previewTimer.restart()
+                                    }
+
+                                    // Ctrl+S to save
+                                    Keys.onPressed: function(event) {
+                                        if (event.key === Qt.Key_S && (event.modifiers & Qt.ControlModifier)) {
+                                            notesDrawer.saveCurrentNote()
+                                            event.accepted = true
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Placeholder
+                            Text {
+                                visible: noteEditArea.text.length === 0 && notesDrawer.currentFilename !== ""
+                                text: tr("note_placeholder")
+                                color: (colors.textSecondary || "#94a3b8") + "60"
+                                font.pixelSize: 13; font.family: "Consolas"; font.italic: true
+                                anchors.left: parent.left; anchors.top: parent.top
+                                anchors.margins: 16
+                            }
+                        }
+
+                        // Split separator
+                        Rectangle {
+                            Layout.preferredWidth: 1
+                            Layout.fillHeight: true
+                            color: colors.border || "#334155"
+                            visible: notesDrawer.viewMode === "split"
+                        }
+
+                        // ── Preview pane ──
+                        Rectangle {
+                            Layout.fillHeight: true
+                            Layout.fillWidth: notesDrawer.viewMode !== "edit"
+                            Layout.preferredWidth: notesDrawer.viewMode === "split" ? parent.width / 2 : parent.width
+                            visible: notesDrawer.viewMode !== "edit"
+                            color: (colors.background || "#1e1e2e") + "80"
+
+                            Flickable {
+                                id: previewFlickable
+                                anchors.fill: parent
+                                anchors.margins: 16
+                                contentHeight: notePreview.implicitHeight
+                                clip: true
+                                boundsBehavior: Flickable.StopAtBounds
+                                flickableDirection: Flickable.VerticalFlick
+
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
+
+                                Text {
+                                    id: notePreview
+                                    width: previewFlickable.width
+                                    wrapMode: Text.Wrap
+                                    textFormat: Text.RichText
+                                    color: colors.text || "#e2e8f0"
+                                    font.pixelSize: 14
+                                    lineHeight: 1.4
+
+                                    // Style via HTML
+                                    property string cssPrefix: "<style>
+                                        h1 { font-size: 22px; font-weight: bold; color: " + (colors.text || "#e2e8f0") + "; margin: 8px 0; }
+                                        h2 { font-size: 19px; font-weight: bold; color: " + (colors.text || "#e2e8f0") + "; margin: 8px 0; }
+                                        h3 { font-size: 16px; font-weight: bold; color: " + (colors.text || "#e2e8f0") + "; margin: 6px 0; }
+                                        code { background: " + (colors.surface || "#282840") + "; padding: 1px 4px; border-radius: 3px; font-family: Consolas; color: " + (colors.accent || "#06b6d4") + "; }
+                                        pre { background: " + (colors.surface || "#282840") + "; padding: 8px; border-radius: 6px; }
+                                        blockquote { border-left: 3px solid " + (colors.accent || "#06b6d4") + "; padding-left: 10px; color: " + (colors.textSecondary || "#94a3b8") + "; }
+                                        a { color: " + (colors.accent || "#06b6d4") + "; }
+                                        hr { border: 1px solid " + (colors.border || "#334155") + "; }
+                                        strong { color: " + (colors.text || "#e2e8f0") + "; }
+                                        em { color: " + (colors.textSecondary || "#94a3b8") + "; }
+                                        del { color: " + (colors.textSecondary || "#94a3b8") + "; text-decoration: line-through; }
+                                        table { border-collapse: collapse; width: 100%; margin: 8px 0; }
+                                        th { background: " + (colors.surface || "#282840") + "; color: " + (colors.text || "#e2e8f0") + "; padding: 6px 10px; border: 1px solid " + (colors.border || "#334155") + "; font-weight: bold; font-size: 13px; }
+                                        td { padding: 5px 10px; border: 1px solid " + (colors.border || "#334155") + "; color: " + (colors.text || "#e2e8f0") + "; font-size: 13px; }
+                                        tr:nth-child(even) { background: " + (colors.surface || "#282840") + "20; }
+                                    </style>"
+
+                                    text: cssPrefix
+                                }
+                            }
+                        }
+                    }
+
+                    // No note selected overlay
+                    Rectangle {
+                        visible: notesDrawer.currentFilename === ""
+                        anchors.fill: parent
+                        color: colors.background || "#1e1e2e"
+
+                        ColumnLayout {
+                            anchors.centerIn: parent; spacing: 12
+                            Image {
+                                source: iconSource("fa5s.sticky-note", (colors.textSecondary || "#94a3b8") + "40", 48)
+                                sourceSize: Qt.size(48, 48); smooth: true
+                                Layout.alignment: Qt.AlignHCenter
+                            }
+                            Text {
+                                text: tr("no_notes")
+                                color: colors.textSecondary || "#94a3b8"
+                                font.pixelSize: 14; font.italic: true
+                                Layout.alignment: Qt.AlignHCenter
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Preview update timer (debounce)
+        Timer {
+            id: previewTimer
+            interval: 400
+            onTriggered: notesDrawer.updatePreview()
+        }
+    }
+
+    // ── New Note Dialog ──
+    Dialog {
+        id: newNoteDialog
+        title: tr("new_note")
+        anchors.centerIn: parent
+        width: 340
+        modal: true
+
+        background: Rectangle { color: colors.surface || "#282840"; radius: 12; border.color: colors.border || "#334155"; border.width: 1 }
+
+        ColumnLayout {
+            width: parent.width
+            spacing: 12
+
+            Text {
+                text: tr("note_name")
+                color: colors.text || "#e2e8f0"
+                font.pixelSize: 13
+            }
+
+            TextField {
+                id: newNoteNameField
+                Layout.fillWidth: true
+                placeholderText: tr("note_name")
+                color: colors.text || "#e2e8f0"
+                font.pixelSize: 14
+                background: Rectangle { color: colors.background || "#1e1e2e"; radius: 6; border.color: colors.border || "#334155"; border.width: 1 }
+
+                Keys.onReturnPressed: {
+                    if (text.trim()) {
+                        notesManager.createNote(text.trim())
+                        notesDrawer.refreshNotes()
+                        var notes = notesDrawer.notesList
+                        for (var i = 0; i < notes.length; i++) {
+                            if (notes[i].name === text.trim()) {
+                                notesDrawer.openNote(i, true)
+                                break
+                            }
+                        }
+                        newNoteNameField.text = ""
+                        newNoteDialog.close()
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Item { Layout.fillWidth: true }
+
+                Rectangle {
+                    width: cancelNewLabel.implicitWidth + 20; height: 30; radius: 6
+                    color: cancelNewHover.containsMouse ? (colors.hover || "#334155") : "transparent"
+                    Text { id: cancelNewLabel; anchors.centerIn: parent; text: tr("cancel"); color: colors.textSecondary || "#94a3b8"; font.pixelSize: 12 }
+                    MouseArea { id: cancelNewHover; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: newNoteDialog.close() }
+                }
+
+                Rectangle {
+                    width: acceptNewLabel.implicitWidth + 20; height: 30; radius: 6
+                    color: (colors.accent || "#06b6d4")
+                    Text { id: acceptNewLabel; anchors.centerIn: parent; text: tr("accept"); color: "#ffffff"; font.pixelSize: 12; font.bold: true }
+                    MouseArea {
+                        anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            var name = newNoteNameField.text.trim()
+                            if (name) {
+                                notesManager.createNote(name)
+                                notesDrawer.refreshNotes()
+                                var notes = notesDrawer.notesList
+                                for (var i = 0; i < notes.length; i++) {
+                                    if (notes[i].name === name) {
+                                        notesDrawer.openNote(i, true)
+                                        break
+                                    }
+                                }
+                                newNoteNameField.text = ""
+                                newNoteDialog.close()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        onOpened: { newNoteNameField.text = ""; newNoteNameField.forceActiveFocus() }
+    }
+
+    // ── Delete Note Confirmation Dialog ──
+    Dialog {
+        id: deleteNoteDialog
+        title: tr("delete_note")
+        anchors.centerIn: parent
+        width: 340
+        modal: true
+
+        property string noteFilename: ""
+        property string noteName: ""
+
+        background: Rectangle { color: colors.surface || "#282840"; radius: 12; border.color: colors.border || "#334155"; border.width: 1 }
+
+        ColumnLayout {
+            width: parent.width
+            spacing: 12
+
+            Text {
+                text: tr("confirm_delete_note") + "\n\"" + deleteNoteDialog.noteName + "\""
+                color: colors.text || "#e2e8f0"
+                font.pixelSize: 14
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Item { Layout.fillWidth: true }
+
+                Rectangle {
+                    width: cancelDelLabel.implicitWidth + 20; height: 30; radius: 6
+                    color: cancelDelHover.containsMouse ? (colors.hover || "#334155") : "transparent"
+                    Text { id: cancelDelLabel; anchors.centerIn: parent; text: tr("cancel"); color: colors.textSecondary || "#94a3b8"; font.pixelSize: 12 }
+                    MouseArea { id: cancelDelHover; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: deleteNoteDialog.close() }
+                }
+
+                Rectangle {
+                    width: confirmDelLabel.implicitWidth + 20; height: 30; radius: 6
+                    color: colors.danger || "#ef4444"
+                    Text { id: confirmDelLabel; anchors.centerIn: parent; text: tr("yes"); color: "#ffffff"; font.pixelSize: 12; font.bold: true }
+                    MouseArea {
+                        anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            notesManager.deleteNote(deleteNoteDialog.noteFilename)
+                            if (notesDrawer.currentFilename === deleteNoteDialog.noteFilename) {
+                                notesDrawer.currentNoteIndex = -1
+                                notesDrawer.currentFilename = ""
+                                notesDrawer.currentContent = ""
+                                noteEditArea.text = ""
+                                notesDrawer.dirty = false
+                            }
+                            notesDrawer.refreshNotes()
+                            deleteNoteDialog.close()
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // ═══════════════════════════════════════════
