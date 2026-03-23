@@ -605,7 +605,7 @@ class GraphManager(QObject):
             "fields": [
                 {"name": "Cell Voltage",     "offset": 0,  "length": 16, "scale": 0.5,  "bias": 0,    "unit": "mV",  "type": "numeric"},
                 {"name": "Cell Current",     "offset": 16, "length": 16, "scale": 0.5,  "bias": 16384,"unit": "mA",  "type": "numeric"},
-                {"name": "Cell Temperature", "offset": 32, "length": 16, "scale": 0.5,  "bias": 0,    "unit": "°C",  "type": "numeric"},
+                {"name": "Cell Temperature", "offset": 32, "length": 16, "scale": 1.0/0.65, "bias": -19500.0/0.65, "unit": "°C",  "type": "numeric"},
                 {"name": "Cell SoC",         "offset": 48, "length": 8,  "scale": 0.5,  "bias": 0,    "unit": "%",   "type": "numeric", "invalid": 0xFF},
                 {"name": "Cell SoH",         "offset": 56, "length": 8,  "scale": 0.5,  "bias": 0,    "unit": "%",   "type": "numeric", "invalid": 0xFF},
             ]
@@ -640,6 +640,33 @@ class GraphManager(QObject):
                  "enum": {0: "No Change", 1: "Inhibit Balancing", 2: "Override Inhibit", 3: "Not Used"}},
             ]
         },
+    }
+
+    # Multi-block Feedback: code 0x0013 response spans SA15-SA18
+    # SA15: [code] + 31 data words; SA16-SA18: 32 data words each
+    # Assembled payload = 127 words = 24 battery modules × 5 words + padding
+    # ICD F19 (Get All Cell Info): per module = Voltage(16b) + Current(16b) + Temp(16b) + SoC(8b)+SOHC(8b) + SOHR(8b)+pad(8b)
+    # Formulas from CoPilot bus analyzer:
+    #   V = raw / 15              (mV per cell)
+    #   C = (raw - 32760) / 9.1   (mA)
+    #   T = (raw - 19500) / 0.65  (°C)
+    #   SoC  = lo_byte / 2.5      (%)
+    #   SOHC = hi_byte / 2.5      (%)  State-of-Health Cell
+    #   SOHR = hi_byte / 2.5      (%)  State-of-Health Resistance
+    _ICD_BAT_MODULE = {
+        "code": 0x0013,
+        "sas": (15, 16, 17, 18),
+        "code_sa": 15,          # which SA carries the code word
+        "n_modules": 24,
+        "words_per_module": 5,
+        "fields": [
+            {"name": "Voltage",     "word": 0, "scale": 1 / 15,           "bias": 0,               "unit": "mV"},
+            {"name": "Current",     "word": 1, "scale": 1 / 9.1,          "bias": -32760 / 9.1,    "unit": "mA"},
+            {"name": "Temperature", "word": 2, "scale": 1.0 / 0.65,       "bias": -19500.0 / 0.65, "unit": "°C"},
+            {"name": "SoC",         "word": 3, "byte": "lo", "scale": 1 / 2.5, "bias": 0,          "unit": "%"},
+            {"name": "SOHC",        "word": 3, "byte": "hi", "scale": 1 / 2.5, "bias": 0,          "unit": "%"},
+            {"name": "SOHR",        "word": 4, "byte": "hi", "scale": 1 / 2.5, "bias": 0,          "unit": "%"},
+        ],
     }
 
     # SA → message type mapping
@@ -707,7 +734,11 @@ class GraphManager(QObject):
         }
 
     def _is_1553_log(self, filepath: str) -> bool:
-        """Check if a file is a CoPilot 1553 Bus Monitor export."""
+        """Check if a file is a CoPilot 1553 Bus Monitor export (text or RAW)."""
+        return self._is_1553_text_log(filepath) or self._is_1553_raw(filepath)
+
+    def _is_1553_text_log(self, filepath: str) -> bool:
+        """Check if a file is a CoPilot formatted text log."""
         try:
             with open(filepath, "r", encoding="utf-8") as f:
                 first_line = f.readline().strip()
@@ -715,9 +746,44 @@ class GraphManager(QObject):
         except Exception:
             return False
 
+    def _is_1553_raw(self, filepath: str) -> bool:
+        """Check if a file is a CoPilot 1553 RAW hex export."""
+        try:
+            with open(filepath, "r", encoding="utf-8") as f:
+                first_line = f.readline().strip()
+                return first_line.startswith("Version\tDataType\tRecordVersion")
+        except Exception:
+            return False
+
+    @staticmethod
+    def _raw_cwd1_decode(cwd1_val):
+        """Decode a 1553 command word value into {rt, tr, sa, wc}."""
+        rt = (cwd1_val >> 11) & 0x1F
+        tr_bit = (cwd1_val >> 10) & 0x1
+        sa = (cwd1_val >> 5) & 0x1F
+        wc = cwd1_val & 0x1F
+        if wc == 0:
+            wc = 32
+        return {"rt": rt, "tr": "T" if tr_bit == 1 else "R", "sa": sa, "wc": wc}
+
+    @staticmethod
+    def _format_raw_time(time_us):
+        """Format microseconds as DDD:HH:MM:SS,uuuuuu string."""
+        total_s = time_us / 1_000_000
+        days = int(total_s // 86400)
+        rem = total_s % 86400
+        hours = int(rem // 3600)
+        rem %= 3600
+        mins = int(rem // 60)
+        secs = int(rem % 60)
+        micro = int(time_us % 1_000_000)
+        return f"{days:03d}:{hours:02d}:{mins:02d}:{secs:02d},{micro:06d}"
+
     def _scan_1553_msg_types(self, filepath: str):
         """Scan a 1553 log to discover message types and their CW patterns.
         Returns list of {sa, tr, msg_name, cw_str, count, sample_words}."""
+        if self._is_1553_raw(filepath):
+            return self._scan_1553_raw_msg_types(filepath)
         types = {}
         current_cw = None
         current_msg = ""
@@ -748,12 +814,43 @@ class GraphManager(QObject):
             pass
         return list(types.values())
 
+    def _scan_1553_raw_msg_types(self, filepath: str):
+        """Scan a RAW 1553 file to discover message types."""
+        types = {}
+        try:
+            with open(filepath, "r", encoding="utf-8") as f:
+                f.readline()  # file header names
+                f.readline()  # file header values
+                f.readline()  # record header names
+                for line in f:
+                    cols = line.strip().split("\t")
+                    if len(cols) < 12:
+                        continue
+                    cwd1_val = int(cols[7], 16)
+                    cw = self._raw_cwd1_decode(cwd1_val)
+                    dc = int(cols[5], 16)
+                    key = (cw["sa"], cw["tr"])
+                    if key not in types:
+                        words = [int(cols[12 + j], 16) for j in range(min(dc, 32)) if 12 + j < len(cols)]
+                        sa_info = self._ICD_SA_MAP.get(key)
+                        msg_name = sa_info["name"] if sa_info else f"SA{cw['sa']} {'RT→BC' if cw['tr'] == 'T' else 'BC→RT'}"
+                        types[key] = {
+                            "sa": cw["sa"], "tr": cw["tr"],
+                            "wc": cw["wc"], "msg_name": msg_name,
+                            "count": 0, "sample_words": words,
+                        }
+                    types[key]["count"] += 1
+        except Exception:
+            pass
+        return list(types.values())
+
     def _get_1553_columns(self, filepath: str):
         """Return selectable columns for a 1553 log using ICD decoding.
         Returns list of {index, name, unit, _icd_*} for QML column selector."""
         msg_types = self._scan_1553_msg_types(filepath)
         columns = []
         idx = 0
+        _bat_module_done = False  # only emit battery module columns once
 
         for mt in msg_types:
             sa, tr = mt["sa"], mt["tr"]
@@ -771,12 +868,39 @@ class GraphManager(QObject):
                         "unit": unit,
                         "_icd_msg": "hk", "_icd_sa": sa, "_icd_tr": tr,
                         "_icd_field_idx": fi,
+                        "_field_type": field["type"],
                     })
                     idx += 1
 
             elif sa_info and sa_info["type"] == "fb":
-                # Feedback — decode using first data word as code
+                # Check for multi-block battery module (code 0x0013)
                 sample = mt.get("sample_words", [])
+                bat = self._ICD_BAT_MODULE
+                if (sa == bat["code_sa"] and sample
+                        and sample[0] == bat["code"] and not _bat_module_done):
+                    # Check all required SAs exist
+                    sa_keys = {m["sa"] for m in msg_types if m["tr"] == "T"}
+                    if all(s in sa_keys for s in bat["sas"]):
+                        _bat_module_done = True
+                        for bi in range(bat["n_modules"]):
+                            for field in bat["fields"]:
+                                columns.append({
+                                    "index": idx,
+                                    "name": f"[BAT:{bi+1:02d}] {field['name']}",
+                                    "unit": field["unit"],
+                                    "_icd_msg": "bat_module",
+                                    "_bat_idx": bi,
+                                    "_bat_field": field,
+                                    "_field_type": "numeric",
+                                })
+                                idx += 1
+                        # Skip individual FB columns for the multiblock SAs
+                        continue
+
+                # Feedback — decode using first data word as code
+                # Skip SAs already handled by multiblock battery module
+                if _bat_module_done and sa in self._ICD_BAT_MODULE["sas"]:
+                    continue
                 if sample:
                     code = sample[0]
                     fb_def = self._ICD_FB_FIELDS.get(code)
@@ -791,6 +915,7 @@ class GraphManager(QObject):
                                 "unit": unit,
                                 "_icd_msg": "fb", "_icd_sa": sa, "_icd_tr": tr,
                                 "_icd_code": code, "_icd_field_idx": fi,
+                                "_field_type": field["type"],
                             })
                             idx += 1
 
@@ -811,6 +936,7 @@ class GraphManager(QObject):
                                 "unit": unit,
                                 "_icd_msg": "cmd", "_icd_sa": sa, "_icd_tr": tr,
                                 "_icd_code": code, "_icd_field_idx": fi,
+                                "_field_type": field["type"],
                             })
                             idx += 1
 
@@ -825,12 +951,31 @@ class GraphManager(QObject):
                         "unit": "hex",
                         "_icd_msg": "raw", "_icd_sa": sa, "_icd_tr": tr,
                         "_icd_word": wi,
+                        "_field_type": "numeric",
                     })
                     idx += 1
 
         # Cache the column map for use in _load_1553_data
         self._1553_col_map = {c["index"]: c for c in columns}
         return columns
+
+    @staticmethod
+    def _bat_module_extract(payload, bat_idx, field_def):
+        """Extract a single battery module field value from assembled payload."""
+        bm = GraphManager._ICD_BAT_MODULE
+        offset = bat_idx * bm["words_per_module"]
+        wi = offset + field_def["word"]
+        if wi >= len(payload):
+            return float("nan")
+        raw_word = payload[wi]
+        byte_sel = field_def.get("byte")
+        if byte_sel == "hi":
+            raw = (raw_word >> 8) & 0xFF
+        elif byte_sel == "lo":
+            raw = raw_word & 0xFF
+        else:
+            raw = raw_word
+        return raw * field_def["scale"] + field_def["bias"]
 
     def _parse_1553_timestamp(self, ts_str: str) -> float:
         """Parse 1553 timestamp like 'DDD:HH:MM:SS,microseconds' to total seconds."""
@@ -874,17 +1019,25 @@ class GraphManager(QObject):
         for c in columns:
             cdef = col_map.get(c)
             if not cdef:
-                # Fallback: raw word column
                 cdef = {"_icd_msg": "raw", "_icd_sa": -1, "_icd_tr": "", "_icd_word": c, "name": f"Word {c}", "unit": "hex"}
             col_defs.append(cdef)
 
-        # Parse the log
+        if self._is_1553_raw(filepath):
+            return self._load_1553_raw_data(filepath, columns, col_defs)
+
+        # Parse the text log
         x_data = []
         series_data = [[] for _ in columns]
         t0 = None
         current_time = None
         current_sa = None
         current_tr = None
+
+        # Battery module accumulation for text logs
+        bat = self._ICD_BAT_MODULE
+        has_bat_cols = any(c.get("_icd_msg") == "bat_module" for c in col_defs)
+        bat_buf = {}
+        bat_time = None
 
         try:
             with open(filepath, "r", encoding="utf-8") as f:
@@ -910,7 +1063,41 @@ class GraphManager(QObject):
                             except ValueError:
                                 break
 
-                        # Process each requested column
+                        # ── Battery module accumulation (text log) ──
+                        if (has_bat_cols and current_tr == "T"
+                                and current_sa in bat["sas"]):
+                            if (current_sa == bat["code_sa"]
+                                    and words and words[0] == bat["code"]):
+                                bat_buf = {current_sa: words}
+                                bat_time = current_time
+                            elif bat_buf:
+                                bat_buf[current_sa] = words
+                            if len(bat_buf) == len(bat["sas"]):
+                                payload = bat_buf[bat["sas"][0]][1:]
+                                for s in bat["sas"][1:]:
+                                    payload.extend(bat_buf.get(s, []))
+                                bat_vals = [float("nan")] * len(columns)
+                                bat_ok = False
+                                for ci, cdef in enumerate(col_defs):
+                                    if cdef.get("_icd_msg") != "bat_module":
+                                        continue
+                                    bi = cdef["_bat_idx"]
+                                    fd = cdef["_bat_field"]
+                                    bat_vals[ci] = self._bat_module_extract(
+                                        payload, bi, fd)
+                                    bat_ok = True
+                                if bat_ok:
+                                    if t0 is None:
+                                        t0 = bat_time
+                                    x_data.append(bat_time - t0)
+                                    for ci, v in enumerate(bat_vals):
+                                        series_data[ci].append(v)
+                                bat_buf = {}
+                            current_time = None
+                            current_sa = None
+                            current_tr = None
+                            continue
+
                         has_data = False
                         values = [float("nan")] * len(columns)
                         for ci, cdef in enumerate(col_defs):
@@ -918,7 +1105,6 @@ class GraphManager(QObject):
                             target_sa = cdef.get("_icd_sa", -1)
                             target_tr = cdef.get("_icd_tr", "")
 
-                            # Filter: only process matching message type
                             if target_sa >= 0 and (current_sa != target_sa or current_tr != target_tr):
                                 continue
 
@@ -937,7 +1123,6 @@ class GraphManager(QObject):
                                         fi = cdef.get("_icd_field_idx", 0)
                                         if fi < len(fb_def["fields"]):
                                             field = fb_def["fields"][fi]
-                                            # Skip code word, decode from data words
                                             data_words = words[1:]
                                             values[ci] = self._decode_1553_field(data_words, field)
                                             has_data = True
@@ -971,13 +1156,13 @@ class GraphManager(QObject):
                         current_sa = None
                         current_tr = None
 
-            # Build series metadata
             series = []
             for ci, cdef in enumerate(col_defs):
                 series.append({
                     "y": series_data[ci],
                     "name": cdef.get("name", f"Col {columns[ci]}"),
                     "unit": cdef.get("unit", ""),
+                    "_field_type": cdef.get("_field_type", "numeric"),
                 })
 
             return {
@@ -988,6 +1173,216 @@ class GraphManager(QObject):
             }
         except Exception as e:
             return {"x": [], "y": [], "series": [], "error": str(e)}
+
+    def _load_1553_raw_data(self, filepath, columns, col_defs):
+        """Parse a 1553 RAW hex file for time-series plotting."""
+        x_data = []
+        series_data = [[] for _ in columns]
+        t0_us = None
+
+        # Detect if any requested columns need multiblock battery assembly
+        bat = self._ICD_BAT_MODULE
+        has_bat_cols = any(c.get("_icd_msg") == "bat_module" for c in col_defs)
+        bat_buf = {}       # sa -> words (accumulates one cycle)
+        bat_time_us = None  # timestamp of first block in cycle
+
+        try:
+            with open(filepath, "r", encoding="utf-8") as f:
+                f.readline()  # file header names
+                f.readline()  # file header values
+                f.readline()  # record header names
+                for line in f:
+                    cols = line.strip().split("\t")
+                    if len(cols) < 12:
+                        continue
+                    tt_low = int(cols[1], 16)
+                    tt_high = int(cols[2], 16)
+                    time_us = (tt_high << 32) | tt_low
+                    cwd1_val = int(cols[7], 16)
+                    cw = self._raw_cwd1_decode(cwd1_val)
+                    dc = int(cols[5], 16)
+                    words = [int(cols[12 + j], 16) for j in range(min(dc, 32)) if 12 + j < len(cols)]
+
+                    current_sa = cw["sa"]
+                    current_tr = cw["tr"]
+
+                    # ── Battery module accumulation ──
+                    if has_bat_cols and current_tr == "T" and current_sa in bat["sas"]:
+                        if current_sa == bat["code_sa"] and words and words[0] == bat["code"]:
+                            bat_buf = {current_sa: words}
+                            bat_time_us = time_us
+                        elif bat_buf:
+                            bat_buf[current_sa] = words
+
+                        # Check if cycle is complete (all SAs received)
+                        if len(bat_buf) == len(bat["sas"]):
+                            payload = bat_buf[bat["sas"][0]][1:]  # skip code word
+                            for s in bat["sas"][1:]:
+                                payload.extend(bat_buf.get(s, []))
+                            # Extract battery values
+                            bat_values = [float("nan")] * len(columns)
+                            bat_has_data = False
+                            for ci, cdef in enumerate(col_defs):
+                                if cdef.get("_icd_msg") != "bat_module":
+                                    continue
+                                bi = cdef["_bat_idx"]
+                                fd = cdef["_bat_field"]
+                                bat_values[ci] = self._bat_module_extract(payload, bi, fd)
+                                bat_has_data = True
+                            if bat_has_data:
+                                if t0_us is None:
+                                    t0_us = bat_time_us
+                                x_data.append((bat_time_us - t0_us) / 1_000_000)
+                                for ci, v in enumerate(bat_values):
+                                    series_data[ci].append(v)
+                            bat_buf = {}
+                        continue  # don't double-process FB records
+
+                    # ── Per-message column extraction ──
+                    has_data = False
+                    values = [float("nan")] * len(columns)
+                    for ci, cdef in enumerate(col_defs):
+                        msg_type = cdef.get("_icd_msg", "raw")
+                        target_sa = cdef.get("_icd_sa", -1)
+                        target_tr = cdef.get("_icd_tr", "")
+
+                        if target_sa >= 0 and (current_sa != target_sa or current_tr != target_tr):
+                            continue
+
+                        if msg_type == "hk":
+                            fi = cdef.get("_icd_field_idx", 0)
+                            if fi < len(self._ICD_HK_FIELDS):
+                                field = self._ICD_HK_FIELDS[fi]
+                                values[ci] = self._decode_1553_field(words, field)
+                                has_data = True
+                        elif msg_type == "fb":
+                            code = cdef.get("_icd_code", -1)
+                            if words and words[0] == code:
+                                fb_def = self._ICD_FB_FIELDS.get(code)
+                                if fb_def:
+                                    fi = cdef.get("_icd_field_idx", 0)
+                                    if fi < len(fb_def["fields"]):
+                                        data_words = words[1:]
+                                        values[ci] = self._decode_1553_field(data_words, fb_def["fields"][fi])
+                                        has_data = True
+                        elif msg_type == "cmd":
+                            code = cdef.get("_icd_code", -1)
+                            if words and words[0] == code:
+                                cmd_def = self._ICD_CMD_FIELDS.get(code)
+                                if cmd_def:
+                                    fi = cdef.get("_icd_field_idx", 0)
+                                    if fi < len(cmd_def["fields"]):
+                                        data_words = words[1:]
+                                        values[ci] = self._decode_1553_field(data_words, cmd_def["fields"][fi])
+                                        has_data = True
+                        elif msg_type == "raw":
+                            wi = cdef.get("_icd_word", 0)
+                            if wi < len(words):
+                                values[ci] = float(words[wi])
+                                has_data = True
+
+                    if has_data:
+                        if t0_us is None:
+                            t0_us = time_us
+                        x_data.append((time_us - t0_us) / 1_000_000)
+                        for ci, v in enumerate(values):
+                            series_data[ci].append(v)
+
+            series = []
+            for ci, cdef in enumerate(col_defs):
+                series.append({
+                    "y": series_data[ci],
+                    "name": cdef.get("name", f"Col {columns[ci]}"),
+                    "unit": cdef.get("unit", ""),
+                    "_field_type": cdef.get("_field_type", "numeric"),
+                })
+            return {
+                "x": x_data,
+                "y": series_data[0] if series_data else [],
+                "series": series,
+                "error": ""
+            }
+        except Exception as e:
+            return {"x": [], "y": [], "series": [], "error": str(e)}
+
+    def _parse_raw_1553_records(self, filepath):
+        """Parse a CoPilot 1553 RAW hex file into records + raw_lines.
+        Returns (records, raw_lines) matching the structure of text log parsing."""
+        records = []
+        raw_lines = []
+
+        with open(filepath, "r", encoding="utf-8") as f:
+            header_names = f.readline().rstrip()
+            header_vals = f.readline().rstrip()
+            rec_header = f.readline().rstrip()
+
+            # First 3 lines are headers
+            raw_lines.append(header_names)
+            raw_lines.append(header_vals)
+            raw_lines.append(rec_header)
+
+            prev_time = None
+            for line_no_offset, line in enumerate(f):
+                raw = line.rstrip()
+                file_line_no = line_no_offset + 3  # offset for 3 header lines
+                raw_lines.append(raw)
+
+                cols = raw.split("\t")
+                if len(cols) < 12:
+                    continue
+
+                tt_low = int(cols[1], 16)
+                tt_high = int(cols[2], 16)
+                time_us = (tt_high << 32) | tt_low
+                time_s = time_us / 1_000_000
+                error_val = int(cols[3], 16)
+                dc = int(cols[5], 16)
+                cwd1_val = int(cols[7], 16)
+                cw = self._raw_cwd1_decode(cwd1_val)
+
+                # Data words
+                n_words = min(dc, 32)
+                words_int = []
+                words_hex = []
+                for j in range(n_words):
+                    idx = 12 + j
+                    if idx < len(cols):
+                        val = int(cols[idx], 16)
+                        words_int.append(val)
+                        words_hex.append(f"0x{val:04X}")
+
+                # Time formatting
+                time_str = self._format_raw_time(time_us)
+                dt = (time_s - prev_time) if prev_time is not None else 0
+                dt_str = f"{dt:.6f}" if prev_time is not None else "0.000000"
+
+                # Message name from SA map
+                sa_info = self._ICD_SA_MAP.get((cw["sa"], cw["tr"]))
+                msg_name = sa_info["name"] if sa_info else f"SA{cw['sa']} {'RT→BC' if cw['tr'] == 'T' else 'BC→RT'}"
+
+                # Error detection: bit 0 = good message, higher bits = errors
+                has_error = (error_val & 0xFFFE) != 0
+
+                rec = {
+                    "num": len(records),
+                    "line_no": file_line_no,
+                    "time": time_s,
+                    "time_str": time_str,
+                    "dt": dt,
+                    "dt_str": dt_str,
+                    "msg": msg_name,
+                    "rt": f"RT:{cw['rt']:02d}",
+                    "bus": "A",
+                    "warn": "n/a",
+                    "error": f"0x{error_val:04X}" if has_error else "n/a",
+                    "cw": cw,
+                    "words": words_hex,
+                    "words_int": words_int,
+                }
+                records.append(rec)
+                prev_time = time_s
+
+        return records, raw_lines
 
     @Slot(str, result="QVariantMap")
     def analyze1553(self, graph_id: str):
@@ -1003,56 +1398,67 @@ class GraphManager(QObject):
         records = []
         raw_lines = []        # all lines from the file
         current_rec = {}
-        try:
-            with open(log_file, "r", encoding="utf-8") as f:
-                for line_no, line in enumerate(f):
-                    raw = line.rstrip()
-                    raw_lines.append(raw)
-                    stripped = raw.strip()
-                    if stripped.startswith("Record:"):
-                        if current_rec.get("num") is not None:
-                            records.append(current_rec)
-                        current_rec = {"num": int(stripped.split(":")[1].strip()),
-                                       "line_no": line_no}
-                    elif stripped.startswith("T="):
-                        current_rec["time"] = self._parse_1553_timestamp(stripped[2:])
-                        current_rec["time_str"] = stripped[2:]
-                    elif stripped.startswith("dT="):
-                        current_rec["dt_str"] = stripped[3:]
-                        current_rec["dt"] = self._parse_1553_timestamp(stripped[3:])
-                    elif "Msg:" in stripped:
-                        m = re.search(r'Msg:\s*(.+?)\s+(RT:\s*\S+)', stripped)
-                        if m:
-                            current_rec["msg"] = m.group(1).strip()
-                            current_rec["rt"] = m.group(2).strip()
-                        else:
-                            m2 = re.search(r'Msg:\s*(.+)', stripped)
-                            current_rec["msg"] = m2.group(1).strip() if m2 else ""
-                    elif "Bus:" in stripped:
-                        m = re.search(r'Bus:\s*(\S+)', stripped)
-                        current_rec["bus"] = m.group(1) if m else ""
-                    elif "Warn:" in stripped:
-                        mw = re.search(r'Warn:\s*(\S+)', stripped)
-                        me = re.search(r'Error:\s*(\S+)', stripped)
-                        current_rec["warn"] = mw.group(1) if mw else "n/a"
-                        current_rec["error"] = me.group(1) if me else "n/a"
-                    elif stripped.startswith("| Cwd1"):
-                        cw = self._parse_1553_cw(stripped)
-                        if cw:
-                            current_rec["cw"] = cw
-                    elif stripped.startswith("0x"):
-                        current_rec["words"] = stripped.split()
-                        # Parse integer words for ICD decoding
-                        current_rec["words_int"] = []
-                        for w in current_rec["words"]:
-                            try:
-                                current_rec["words_int"].append(int(w, 16))
-                            except ValueError:
-                                current_rec["words_int"].append(0)
-                if current_rec.get("num") is not None:
-                    records.append(current_rec)
-        except Exception as e:
-            return {"stats": {}, "changes": [], "total_records": 0, "error": str(e)}
+
+        is_raw = self._is_1553_raw(log_file)
+
+        if is_raw:
+            # ── Parse RAW hex format ──
+            try:
+                records, raw_lines = self._parse_raw_1553_records(log_file)
+            except Exception as e:
+                return {"stats": {}, "changes": [], "total_records": 0, "error": str(e)}
+        else:
+            # ── Parse text log format ──
+            try:
+                with open(log_file, "r", encoding="utf-8") as f:
+                    for line_no, line in enumerate(f):
+                        raw = line.rstrip()
+                        raw_lines.append(raw)
+                        stripped = raw.strip()
+                        if stripped.startswith("Record:"):
+                            if current_rec.get("num") is not None:
+                                records.append(current_rec)
+                            current_rec = {"num": int(stripped.split(":")[1].strip()),
+                                           "line_no": line_no}
+                        elif stripped.startswith("T="):
+                            current_rec["time"] = self._parse_1553_timestamp(stripped[2:])
+                            current_rec["time_str"] = stripped[2:]
+                        elif stripped.startswith("dT="):
+                            current_rec["dt_str"] = stripped[3:]
+                            current_rec["dt"] = self._parse_1553_timestamp(stripped[3:])
+                        elif "Msg:" in stripped:
+                            m = re.search(r'Msg:\s*(.+?)\s+(RT:\s*\S+)', stripped)
+                            if m:
+                                current_rec["msg"] = m.group(1).strip()
+                                current_rec["rt"] = m.group(2).strip()
+                            else:
+                                m2 = re.search(r'Msg:\s*(.+)', stripped)
+                                current_rec["msg"] = m2.group(1).strip() if m2 else ""
+                        elif "Bus:" in stripped:
+                            m = re.search(r'Bus:\s*(\S+)', stripped)
+                            current_rec["bus"] = m.group(1) if m else ""
+                        elif "Warn:" in stripped:
+                            mw = re.search(r'Warn:\s*(\S+)', stripped)
+                            me = re.search(r'Error:\s*(\S+)', stripped)
+                            current_rec["warn"] = mw.group(1) if mw else "n/a"
+                            current_rec["error"] = me.group(1) if me else "n/a"
+                        elif stripped.startswith("| Cwd1"):
+                            cw = self._parse_1553_cw(stripped)
+                            if cw:
+                                current_rec["cw"] = cw
+                        elif stripped.startswith("0x"):
+                            current_rec["words"] = stripped.split()
+                            # Parse integer words for ICD decoding
+                            current_rec["words_int"] = []
+                            for w in current_rec["words"]:
+                                try:
+                                    current_rec["words_int"].append(int(w, 16))
+                                except ValueError:
+                                    current_rec["words_int"].append(0)
+                    if current_rec.get("num") is not None:
+                        records.append(current_rec)
+            except Exception as e:
+                return {"stats": {}, "changes": [], "total_records": 0, "error": str(e)}
 
         if not records:
             return {"stats": {}, "changes": [], "total_records": 0, "error": "No records found"}
@@ -1167,9 +1573,155 @@ class GraphManager(QObject):
             prev_rec = r
 
         # Cache records for table pagination and HK navigation
+        # Pre-build line→record mapping and line classification for raw log viewer
+        rec_start_lines = set()
+        hk_rec_lines = set()
+        line_to_rec = {}   # line_no → record index
+        for i, r in enumerate(records):
+            ln = r.get("line_no")
+            if ln is not None:
+                rec_start_lines.add(ln)
+                # Map all lines belonging to this record (until the next record starts)
+                end_ln = records[i + 1]["line_no"] if i + 1 < len(records) else len(raw_lines)
+                for l in range(ln, end_ln):
+                    line_to_rec[l] = i
+        for hi in hk_indices:
+            ln = records[hi].get("line_no")
+            if ln is not None:
+                hk_rec_lines.add(ln)
+
+        # Classify each raw line for syntax highlighting
+        parsed_lines = []
+        if is_raw:
+            # RAW format: first 3 lines are headers, rest are 1:1 records
+            for li, raw_text in enumerate(raw_lines):
+                if li < 3:
+                    parsed_lines.append({
+                        "text": raw_text,
+                        "type": "header",
+                        "is_record_start": False,
+                        "is_hk": False,
+                        "rec_idx": -1,
+                        "has_error": False,
+                        "has_warn": False,
+                        "msg_type": "",
+                    })
+                else:
+                    rec_i = line_to_rec.get(li, -1)
+                    has_error = False
+                    has_warn = False
+                    msg_type_key = ""
+                    ltype = "data"
+                    if rec_i >= 0:
+                        rec = records[rec_i]
+                        has_error = rec.get("error", "n/a") != "n/a"
+                        has_warn = rec.get("warn", "n/a") != "n/a"
+                        cw = rec.get("cw")
+                        if cw:
+                            sa_info = self._ICD_SA_MAP.get((cw["sa"], cw["tr"]))
+                            msg_type_key = sa_info["type"] if sa_info else "other"
+                            # Use message type for syntax coloring
+                            if msg_type_key == "hk":
+                                ltype = "record"
+                            elif msg_type_key == "fb":
+                                ltype = "data"
+                            elif msg_type_key == "cmd":
+                                ltype = "cw"
+                    parsed_lines.append({
+                        "text": raw_text,
+                        "type": ltype,
+                        "is_record_start": li in rec_start_lines,
+                        "is_hk": li in hk_rec_lines,
+                        "rec_idx": rec_i,
+                        "has_error": has_error,
+                        "has_warn": has_warn,
+                        "msg_type": msg_type_key,
+                    })
+        else:
+            # Text log format classification
+            for li, raw_text in enumerate(raw_lines):
+                stripped = raw_text.strip()
+                if stripped.startswith("Record:"):
+                    ltype = "record"
+                elif stripped.startswith("T="):
+                    ltype = "timestamp"
+                elif stripped.startswith("dT="):
+                    ltype = "delta"
+                elif "Msg:" in stripped:
+                    ltype = "msg"
+                elif "Bus:" in stripped or "Warn:" in stripped:
+                    ltype = "bus"
+                elif stripped.startswith("| Cwd"):
+                    ltype = "cw"
+                elif stripped.startswith("0x"):
+                    ltype = "data"
+                elif stripped.startswith("CoPilot"):
+                    ltype = "header"
+                elif stripped == "" or stripped.startswith("---") or stripped.startswith("==="):
+                    ltype = "separator"
+                else:
+                    ltype = "other"
+                # Detect error/warning presence in this record
+                rec_i = line_to_rec.get(li, -1)
+                has_error = False
+                has_warn = False
+                msg_type_key = ""
+                if rec_i >= 0:
+                    rec = records[rec_i]
+                    has_error = rec.get("error", "n/a") != "n/a"
+                    has_warn = rec.get("warn", "n/a") != "n/a"
+                    cw = rec.get("cw")
+                    if cw:
+                        sa_info = self._ICD_SA_MAP.get((cw["sa"], cw["tr"]))
+                        msg_type_key = sa_info["type"] if sa_info else "other"
+                parsed_lines.append({
+                    "text": raw_text,
+                    "type": ltype,
+                    "is_record_start": li in rec_start_lines,
+                    "is_hk": li in hk_rec_lines,
+                    "rec_idx": rec_i,
+                    "has_error": has_error,
+                    "has_warn": has_warn,
+                    "msg_type": msg_type_key,
+                })
+
+        # ── Build battery module cycle index ──
+        # Each cycle = 4 consecutive records on SA 15,16,17,18 T with code 0x0013
+        bat = self._ICD_BAT_MODULE
+        bat_cycles = {}   # rec_index → assembled payload (for any rec in cycle)
+        bat_buf_idx = {}  # sa → record index (accumulator)
+        for ri, r in enumerate(records):
+            cw = r.get("cw")
+            if not cw or cw["tr"] != "T" or cw["sa"] not in bat["sas"]:
+                continue
+            wi = r.get("words_int", [])
+            if cw["sa"] == bat["code_sa"] and wi and wi[0] == bat["code"]:
+                bat_buf_idx = {cw["sa"]: ri}
+            elif bat_buf_idx:
+                bat_buf_idx[cw["sa"]] = ri
+            if len(bat_buf_idx) == len(bat["sas"]):
+                # Assemble payload
+                first_ri = bat_buf_idx[bat["sas"][0]]
+                payload = records[first_ri].get("words_int", [])[1:]  # skip code
+                cycle_rec_indices = [first_ri]
+                for s in bat["sas"][1:]:
+                    si = bat_buf_idx[s]
+                    payload.extend(records[si].get("words_int", []))
+                    cycle_rec_indices.append(si)
+                # Map all records in this cycle to the payload
+                for ci_ri in cycle_rec_indices:
+                    bat_cycles[ci_ri] = payload
+                bat_buf_idx = {}
+
         self._1553_cache = {
             "graph_id": graph_id, "records": records, "t0": t0,
             "hk_indices": hk_indices, "raw_lines": raw_lines,
+            "parsed_lines": parsed_lines,
+            "rec_start_lines": rec_start_lines,
+            "hk_rec_lines": hk_rec_lines,
+            "line_to_rec": line_to_rec,
+            "bat_cycles": bat_cycles,
+            "bookmarks": set(),
         }
 
         return {
@@ -1283,7 +1835,7 @@ class GraphManager(QObject):
 
     @Slot(str, int, int, result="QVariantList")
     def getRawLogPage(self, graph_id: str, start_line: int, count: int):
-        """Return a list of raw log lines [{line_no, text, is_record_start, is_hk}].
+        """Return a list of raw log lines with parsed metadata for syntax highlighting.
         Used for the raw log viewer."""
         cache = getattr(self, "_1553_cache", None)
         if not cache or cache.get("graph_id") != graph_id:
@@ -1291,34 +1843,23 @@ class GraphManager(QObject):
             cache = getattr(self, "_1553_cache", None)
             if not cache:
                 return []
-        raw_lines = cache.get("raw_lines", [])
-        total = len(raw_lines)
+        parsed = cache.get("parsed_lines", [])
+        total = len(parsed)
         start_line = max(0, min(start_line, total - 1))
         end = min(start_line + count, total)
 
-        # Build set of HK record start lines for highlighting
-        hk_rec_lines = set()
-        hk_indices = cache.get("hk_indices", [])
-        records = cache["records"]
-        for hi in hk_indices:
-            ln = records[hi].get("line_no")
-            if ln is not None:
-                hk_rec_lines.add(ln)
-
-        # Build set of all record start lines
-        rec_start_lines = set()
-        for r in records:
-            ln = r.get("line_no")
-            if ln is not None:
-                rec_start_lines.add(ln)
-
         result = []
         for i in range(start_line, end):
+            p = parsed[i]
             result.append({
                 "line_no": i,
-                "text": raw_lines[i],
-                "is_record_start": i in rec_start_lines,
-                "is_hk": i in hk_rec_lines,
+                "text": p["text"],
+                "type": p["type"],
+                "is_record_start": p["is_record_start"],
+                "is_hk": p["is_hk"],
+                "has_error": p["has_error"],
+                "has_warn": p["has_warn"],
+                "msg_type": p["msg_type"],
             })
         return result
 
@@ -1352,6 +1893,359 @@ class GraphManager(QObject):
                 best_idx = i
                 best_line = ln
         return best_idx
+
+    @Slot(str, int, result="QVariant")
+    def decodeRecordAtLine(self, graph_id: str, line_no: int):
+        """Decode the 1553 record that contains the given raw-log line.
+        Returns {record_num, time_str, msg_type, msg_name, bus, warn, error,
+                 cw: {rt,tr,sa,wc}, words_hex: [...],
+                 decoded_fields: [{name, value, raw_hex, type, changed}]}
+        or empty dict if no record found."""
+        cache = getattr(self, "_1553_cache", None)
+        if not cache or cache.get("graph_id") != graph_id:
+            self.analyze1553(graph_id)
+            cache = getattr(self, "_1553_cache", None)
+            if not cache:
+                return {}
+        line_to_rec = cache.get("line_to_rec", {})
+        rec_i = line_to_rec.get(line_no, -1)
+        if rec_i < 0:
+            return {}
+        records = cache["records"]
+        r = records[rec_i]
+        t0 = cache["t0"]
+        t = r.get("time", 0) - t0
+        wi = r.get("words_int", [])
+        cw = r.get("cw")
+
+        result = {
+            "record_num": r.get("num", 0),
+            "time_str": self._format_seconds(t),
+            "time_s": round(t, 3),
+            "bus": r.get("bus", ""),
+            "warn": r.get("warn", "n/a"),
+            "error": r.get("error", "n/a"),
+            "words_hex": [f"0x{w:04X}" for w in wi],
+            "cw": None,
+            "msg_type": "",
+            "msg_name": "",
+            "decoded_fields": [],
+        }
+
+        if not cw:
+            return result
+        result["cw"] = {"rt": cw["rt"], "tr": cw["tr"], "sa": cw["sa"], "wc": cw["wc"]}
+
+        sa_info = self._ICD_SA_MAP.get((cw["sa"], cw["tr"]))
+        if not sa_info:
+            result["msg_type"] = "other"
+            result["msg_name"] = f"SA{cw['sa']} {'Tx' if cw['tr']=='T' else 'Rx'}"
+            return result
+
+        msg_type = sa_info["type"]
+        result["msg_type"] = msg_type
+        result["msg_name"] = sa_info["name"]
+
+        fields_def = []
+        if msg_type == "hk":
+            fields_def = self._ICD_HK_FIELDS
+        elif msg_type == "fb" and wi:
+            code = wi[0] & 0xFF
+            # Check if this is a battery module multiblock record
+            bat_cycles = cache.get("bat_cycles", {})
+            if code == self._ICD_BAT_MODULE["code"] and rec_i in bat_cycles:
+                payload = bat_cycles[rec_i]
+                bm = self._ICD_BAT_MODULE
+                sa_num = cw["sa"] - bm["sas"][0] + 1
+                result["msg_name"] = f"All Cell Info ({sa_num}/4)"
+                result["msg_type"] = "bat"
+                # Decode all 24 modules
+                bat_modules = []
+                for mi in range(bm["n_modules"]):
+                    module_fields = []
+                    for fdef in bm["fields"]:
+                        val = self._bat_module_extract(payload, mi, fdef)
+                        if val != val:  # nan
+                            module_fields.append({
+                                "name": fdef["name"], "value": "---",
+                                "unit": fdef.get("unit", ""), "raw_hex": "----",
+                            })
+                        else:
+                            # Get raw word for hex display
+                            offset = mi * bm["words_per_module"] + fdef["word"]
+                            raw_w = payload[offset] if offset < len(payload) else 0
+                            unit = fdef.get("unit", "")
+                            module_fields.append({
+                                "name": fdef["name"],
+                                "value": f"{val:.1f} {unit}" if unit else f"{val:.1f}",
+                                "unit": unit,
+                                "raw_hex": f"0x{raw_w:04X}",
+                            })
+                    bat_modules.append({
+                        "module": mi + 1,
+                        "fields": module_fields,
+                    })
+                result["bat_modules"] = bat_modules
+                return result
+            fb = self._ICD_FB_FIELDS.get(code)
+            if fb:
+                result["msg_name"] = fb["name"]
+                fields_def = fb["fields"]
+                # For feedback, data starts at word 1
+                wi = wi[1:] if len(wi) > 1 else []
+        elif msg_type == "cmd" and wi:
+            code = wi[0] & 0xFF
+            cm = self._ICD_CMD_FIELDS.get(code)
+            if cm:
+                result["msg_name"] = cm["name"]
+                fields_def = cm["fields"]
+                wi = wi[1:] if len(wi) > 1 else []
+
+        decoded = []
+        for fld in fields_def:
+            raw = self._extract_1553_bits(wi, fld["offset"], fld["length"])
+            entry = {"name": fld["name"], "raw": raw, "type": fld["type"],
+                     "raw_hex": f"0x{raw:02X}"}
+            if fld["type"] == "enum":
+                entry["value"] = fld.get("enum", {}).get(raw, f"Unknown({raw})")
+            elif fld["type"] == "flag":
+                entry["value"] = "YES" if raw else "no"
+            elif fld["type"] == "numeric":
+                val = self._decode_1553_field(wi, fld)
+                entry["value"] = f"{val:.1f}" if val == val else "Not Valid"
+                if fld.get("unit"):
+                    entry["value"] += f" {fld['unit']}"
+            else:
+                entry["value"] = str(raw)
+            decoded.append(entry)
+        result["decoded_fields"] = decoded
+        return result
+
+    @Slot(str, str, result="QVariantList")
+    def findRawLogLines(self, graph_id: str, query: str):
+        """Search raw log lines for a text query (case-insensitive).
+        Returns list of {line_no, text} for up to 500 matches."""
+        cache = getattr(self, "_1553_cache", None)
+        if not cache or cache.get("graph_id") != graph_id:
+            self.analyze1553(graph_id)
+            cache = getattr(self, "_1553_cache", None)
+            if not cache:
+                return []
+        parsed = cache.get("parsed_lines", [])
+        q = query.lower()
+        results = []
+        for i, p in enumerate(parsed):
+            if q in p["text"].lower():
+                results.append({"line_no": i, "text": p["text"].strip()})
+                if len(results) >= 500:
+                    break
+        return results
+
+    # ── Phase 2: Bookmarks, Error Navigation, Filtering ──
+
+    @Slot(str, int, result=bool)
+    def toggleBookmark(self, graph_id: str, line_no: int) -> bool:
+        """Toggle a bookmark on a raw-log line. Returns True if now bookmarked."""
+        cache = getattr(self, "_1553_cache", None)
+        if not cache or cache.get("graph_id") != graph_id:
+            return False
+        bm = cache.get("bookmarks", set())
+        if line_no in bm:
+            bm.discard(line_no)
+            return False
+        bm.add(line_no)
+        return True
+
+    @Slot(str, int, result=bool)
+    def isBookmarked(self, graph_id: str, line_no: int) -> bool:
+        """Check if a line is bookmarked."""
+        cache = getattr(self, "_1553_cache", None)
+        if not cache or cache.get("graph_id") != graph_id:
+            return False
+        return line_no in cache.get("bookmarks", set())
+
+    @Slot(str, result="QVariantList")
+    def getBookmarks(self, graph_id: str):
+        """Return sorted list of bookmarked line numbers."""
+        cache = getattr(self, "_1553_cache", None)
+        if not cache or cache.get("graph_id") != graph_id:
+            return []
+        return sorted(cache.get("bookmarks", set()))
+
+    @Slot(str, int, bool, result=int)
+    def nextBookmark(self, graph_id: str, current_line: int, forward: bool) -> int:
+        """Find next (or previous) bookmark from current_line. Returns -1 if none."""
+        bm = self.getBookmarks(graph_id)
+        if not bm:
+            return -1
+        if forward:
+            for ln in bm:
+                if ln > current_line:
+                    return ln
+            return bm[0]  # wrap around
+        else:
+            for ln in reversed(bm):
+                if ln < current_line:
+                    return ln
+            return bm[-1]  # wrap around
+
+    @Slot(str, int, bool, result=int)
+    def nextErrorLine(self, graph_id: str, current_line: int, forward: bool) -> int:
+        """Find next (or previous) record-start line that has an error.
+        Returns the line number or -1."""
+        cache = getattr(self, "_1553_cache", None)
+        if not cache or cache.get("graph_id") != graph_id:
+            return -1
+        parsed = cache.get("parsed_lines", [])
+        total = len(parsed)
+        if total == 0:
+            return -1
+        if forward:
+            for i in range(current_line + 1, total):
+                p = parsed[i]
+                if p["is_record_start"] and p["has_error"]:
+                    return i
+            for i in range(0, current_line):
+                p = parsed[i]
+                if p["is_record_start"] and p["has_error"]:
+                    return i
+        else:
+            for i in range(current_line - 1, -1, -1):
+                p = parsed[i]
+                if p["is_record_start"] and p["has_error"]:
+                    return i
+            for i in range(total - 1, current_line, -1):
+                p = parsed[i]
+                if p["is_record_start"] and p["has_error"]:
+                    return i
+        return -1
+
+    @Slot(str, int, bool, result=int)
+    def nextWarnLine(self, graph_id: str, current_line: int, forward: bool) -> int:
+        """Find next (or previous) record-start line that has a warning.
+        Returns the line number or -1."""
+        cache = getattr(self, "_1553_cache", None)
+        if not cache or cache.get("graph_id") != graph_id:
+            return -1
+        parsed = cache.get("parsed_lines", [])
+        total = len(parsed)
+        if total == 0:
+            return -1
+        if forward:
+            for i in range(current_line + 1, total):
+                p = parsed[i]
+                if p["is_record_start"] and p["has_warn"]:
+                    return i
+            for i in range(0, current_line):
+                p = parsed[i]
+                if p["is_record_start"] and p["has_warn"]:
+                    return i
+        else:
+            for i in range(current_line - 1, -1, -1):
+                p = parsed[i]
+                if p["is_record_start"] and p["has_warn"]:
+                    return i
+            for i in range(total - 1, current_line, -1):
+                p = parsed[i]
+                if p["is_record_start"] and p["has_warn"]:
+                    return i
+        return -1
+
+    @Slot(str, result="QVariant")
+    def getRawLogStats(self, graph_id: str):
+        """Return counts of records by message type, errors, warnings."""
+        cache = getattr(self, "_1553_cache", None)
+        if not cache or cache.get("graph_id") != graph_id:
+            return {}
+        parsed = cache.get("parsed_lines", [])
+        counts = {"hk": 0, "cmd": 0, "fb": 0, "sync": 0, "other": 0,
+                  "errors": 0, "warnings": 0}
+        for p in parsed:
+            if p["is_record_start"]:
+                mt = p["msg_type"]
+                if mt in counts:
+                    counts[mt] += 1
+                elif mt:
+                    counts["other"] += 1
+                if p["has_error"]:
+                    counts["errors"] += 1
+                if p["has_warn"]:
+                    counts["warnings"] += 1
+        return counts
+
+    @Slot(str, str, int, int, result="QVariantList")
+    def getFilteredRawLogPage(self, graph_id: str, filter_json: str,
+                              start_idx: int, count: int):
+        """Return raw log lines filtered by message type.
+        filter_json: JSON object like '{"hk":true,"cmd":true,"fb":false,...}'
+        Returns list of line entries matching the filter, paginated.
+        Each entry includes original line_no for positioning."""
+        import json as _json
+        cache = getattr(self, "_1553_cache", None)
+        if not cache or cache.get("graph_id") != graph_id:
+            return []
+        parsed = cache.get("parsed_lines", [])
+        try:
+            filters = _json.loads(filter_json)
+        except Exception:
+            return []
+
+        # Build filtered line indices
+        filtered = []
+        for i, p in enumerate(parsed):
+            # Non-record lines: always show (separators, headers)
+            if not p["is_record_start"] and p["rec_idx"] < 0:
+                filtered.append(i)
+                continue
+            # Lines belonging to a record: check msg_type filter
+            mt = p["msg_type"]
+            if not mt:
+                filtered.append(i)
+                continue
+            if filters.get(mt, True):
+                filtered.append(i)
+
+        # Paginate
+        start_idx = max(0, min(start_idx, len(filtered) - 1)) if filtered else 0
+        end = min(start_idx + count, len(filtered))
+        result = []
+        for j in range(start_idx, end):
+            i = filtered[j]
+            p = parsed[i]
+            result.append({
+                "line_no": i,
+                "filtered_idx": j,
+                "text": p["text"],
+                "type": p["type"],
+                "is_record_start": p["is_record_start"],
+                "is_hk": p["is_hk"],
+                "has_error": p["has_error"],
+                "has_warn": p["has_warn"],
+                "msg_type": p["msg_type"],
+            })
+        return result
+
+    @Slot(str, str, result=int)
+    def getFilteredRawLogTotal(self, graph_id: str, filter_json: str) -> int:
+        """Return total number of lines after filtering by message type."""
+        import json as _json
+        cache = getattr(self, "_1553_cache", None)
+        if not cache or cache.get("graph_id") != graph_id:
+            return 0
+        parsed = cache.get("parsed_lines", [])
+        try:
+            filters = _json.loads(filter_json)
+        except Exception:
+            return 0
+        total = 0
+        for p in parsed:
+            if not p["is_record_start"] and p["rec_idx"] < 0:
+                total += 1
+                continue
+            mt = p["msg_type"]
+            if not mt or filters.get(mt, True):
+                total += 1
+        return total
 
     # Color palette for bit-map field visualization (22 fields max)
     _FIELD_COLORS = [
@@ -1721,6 +2615,185 @@ class GraphManager(QObject):
             columns.append({"index": ci, "name": name, "unit": unit})
         return columns
 
+    # ── 1553 Live Plot Support ──
+
+    @Slot(str, result="QVariantList")
+    def get1553Columns(self, graph_id: str):
+        """Return selectable columns for the 1553 graph's log file.
+        Strips internal fields that cause QVariant serialization issues."""
+        meta = self._meta.get(graph_id, {})
+        log_file = meta.get("log_file", "")
+        if not log_file or not os.path.exists(log_file):
+            return []
+        raw_cols = self._get_1553_columns(log_file)
+        # Strip internal Python-only fields for QML serialization
+        result = []
+        for c in raw_cols:
+            entry = {
+                "index": c["index"],
+                "name": c["name"],
+                "unit": c.get("unit", ""),
+                "_icd_msg": c.get("_icd_msg", "raw"),
+                "_field_type": c.get("_field_type", "numeric"),
+            }
+            result.append(entry)
+        return result
+
+    @Slot(str, str)
+    def set1553LiveColumns(self, graph_id: str, columns_json: str):
+        """Create/update a virtual graph entry for 1553 live plot.
+        columns_json is a JSON array of column indices, e.g. '[0, 6, 12]'."""
+        meta = self._meta.get(graph_id, {})
+        live_id = "_1553_live_" + graph_id
+        cols = json.loads(columns_json)
+        self._meta[live_id] = {
+            "name": "1553 Live",
+            "log_file": meta.get("log_file", ""),
+            "format": "1553",
+            "columns": cols,
+            "virtual": True,
+        }
+
+    @Slot(str, result=str)
+    def get1553LiveRange(self, graph_id: str):
+        """Return JSON {xmin, xmax, ymin, ymax} of the live 1553 plot data."""
+        live_id = "_1553_live_" + graph_id
+        data = self.loadGraphData(live_id)
+        x = data.get("x", [])
+        series = data.get("series", [])
+        y = data.get("y", [])
+        if not x:
+            return ""
+        import numpy as np
+        xa = np.array(x, dtype=float)
+        all_y = []
+        if series:
+            for s in series:
+                all_y.extend(s.get("y", []))
+        elif y:
+            all_y = y
+        if not all_y:
+            return ""
+        ya = np.array(all_y, dtype=float)
+        return json.dumps({
+            "xmin": float(xa.min()), "xmax": float(xa.max()),
+            "ymin": float(ya.min()), "ymax": float(ya.max()),
+        })
+
+    _CHART_COLORS = [
+        "#06b6d4", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6",
+        "#ec4899", "#14b8a6", "#f97316", "#6366f1", "#84cc16",
+        "#e879f9", "#22d3ee", "#facc15", "#4ade80", "#fb923c",
+        "#a78bfa", "#f472b6", "#2dd4bf", "#fbbf24", "#818cf8",
+        "#a3e635", "#c084fc", "#67e8f9", "#fde047",
+    ]
+
+    @Slot(str, str, int, result=str)
+    def get1553ChartData(self, graph_id: str, columns_json: str,
+                         max_points: int = 4000):
+        """Return chart data for QML Canvas rendering.
+        Downsamples to max_points for smooth rendering.
+        Returns JSON: {x:[], series:[{y:[], name, unit, color}],
+                       xmin, xmax, ymin, ymax}"""
+        meta = self._meta.get(graph_id, {})
+        log_file = meta.get("log_file", "")
+        if not log_file:
+            return "{}"
+        cols = json.loads(columns_json)
+        if not cols:
+            return "{}"
+        data = self._load_1553_data(log_file, cols)
+        x = data.get("x", [])
+        raw_series = data.get("series", [])
+        if not x or not raw_series:
+            return "{}"
+
+        n = len(x)
+        # Downsample if too many points
+        if n > max_points:
+            step = n / max_points
+            indices = [int(i * step) for i in range(max_points)]
+            if indices[-1] != n - 1:
+                indices.append(n - 1)
+            dx = [x[i] for i in indices]
+        else:
+            indices = None
+            dx = x
+
+        xmin = dx[0] if dx else 0
+        xmax = dx[-1] if dx else 1
+        ymin = float("inf")
+        ymax = float("-inf")
+
+        series_out = []
+        for si, s in enumerate(raw_series):
+            sy = s.get("y", [])
+            if indices:
+                dy = [sy[i] for i in indices if i < len(sy)]
+            else:
+                dy = sy
+            for v in dy:
+                if v == v:  # skip NaN
+                    if v < ymin:
+                        ymin = v
+                    if v > ymax:
+                        ymax = v
+            color = self._CHART_COLORS[si % len(self._CHART_COLORS)]
+            ft = s.get("_field_type", "numeric")
+            series_out.append({
+                "y": dy,
+                "name": s.get("name", ""),
+                "unit": s.get("unit", ""),
+                "color": color,
+                "chartType": "step" if ft in ("enum", "flag") else "line",
+            })
+
+        if ymin == float("inf"):
+            ymin, ymax = 0, 1
+        yr = ymax - ymin
+        if yr == 0:
+            yr = 1
+        ymin -= yr * 0.02
+        ymax += yr * 0.02
+
+        return json.dumps({
+            "x": dx,
+            "series": series_out,
+            "xmin": xmin, "xmax": xmax,
+            "ymin": ymin, "ymax": ymax,
+        })
+
+    @Slot(str, str, str, result=str)
+    def export1553ChartCsv(self, graph_id: str, columns_json: str,
+                           filepath: str):
+        """Export current 1553 chart data to CSV. Returns '' on success or error."""
+        try:
+            meta = self._meta.get(graph_id, {})
+            log_file = meta.get("log_file", "")
+            if not log_file:
+                return "No log file"
+            cols = json.loads(columns_json)
+            if not cols:
+                return "No columns"
+            data = self._load_1553_data(log_file, cols)
+            x = data.get("x", [])
+            series = data.get("series", [])
+            if not x:
+                return "No data"
+            with open(filepath, "w", encoding="utf-8", newline="") as f:
+                header = ["Time(s)"] + [s["name"] for s in series]
+                f.write(",".join(header) + "\n")
+                for i in range(len(x)):
+                    row = [f"{x[i]:.6f}"]
+                    for s in series:
+                        y = s["y"]
+                        v = y[i] if i < len(y) else float("nan")
+                        row.append(f"{v}" if v == v else "")
+                    f.write(",".join(row) + "\n")
+            return ""
+        except Exception as e:
+            return str(e)
+
     @Slot(str, result="QVariantMap")
     def getGraphUnits(self, graph_id: str):
         """Parse units from the log file header.
@@ -1807,7 +2880,7 @@ class GraphManager(QObject):
         """Scan the logs directory for CSV/log/txt files.
         Returns list of {name, path} for all files found."""
         result = []
-        exts = (".csv", ".log", ".txt", ".xls")
+        exts = (".csv", ".log", ".txt", ".xls", ".raw")
         # Collect log files already used by existing graphs
         used_files = set()
         for m in self._meta.values():

@@ -808,6 +808,7 @@ ApplicationWindow {
             property var hkSnapshot: null       // current decoded HK snapshot info
             property var hkTimeSeries: null     // cached sparkline time-series data
             property var bitMapData: null       // cached bit-map layout for current HK record
+            property bool bitMapStale: true      // flag: data needs refresh when panel opens
             ListModel { id: hkFieldsModel }
 
             function loadHKSnapshot(idx) {
@@ -818,8 +819,8 @@ ApplicationWindow {
                 for (var i = 0; i < ff.length; i++) {
                     hkFieldsModel.append(ff[i])
                 }
-                // Load bit-map data
-                bitMapData = graphManager.getBitMapData(graphId, idx)
+                // Mark bit-map stale — only recompute when user opens a panel
+                bitMapStale = true
                 // Sync raw log viewer
                 var ctx = graphManager.getRawLogContext(graphId, idx)
                 bus1553Container.rawLogTotalLines = ctx.total_lines
@@ -2143,7 +2144,7 @@ ApplicationWindow {
                     clip: true
                     visible: panel.is1553
 
-                    property int currentTab: 0   // 0=Telemetry, 1=Raw Log
+                    property int currentTab: 0   // 0=Telemetry, 1=Raw Log, 2=Charts
                     property int rawLogTotalLines: 0
                     property int rawLogTargetLine: 0  // line to scroll to when syncing
 
@@ -2160,7 +2161,8 @@ ApplicationWindow {
                             Repeater {
                                 model: [
                                     { label: tr("tab_telemetry"), icon: "fa5s.satellite-dish" },
-                                    { label: tr("tab_raw_log"), icon: "fa5s.file-code" }
+                                    { label: tr("tab_raw_log"), icon: "fa5s.file-code" },
+                                    { label: tr("tab_charts"), icon: "fa5s.chart-line" }
                                 ]
 
                                 Rectangle {
@@ -2193,6 +2195,7 @@ ApplicationWindow {
                                         onClicked: {
                                             bus1553Container.currentTab = index
                                             if (index === 1) rawLogViewer.syncToHK()
+                                            if (index === 2) chartsView.loadColumns()
                                         }
                                     }
                                 }
@@ -2563,11 +2566,13 @@ ApplicationWindow {
 
                                                 Rectangle {
                                                     width: rawHexLabel2.implicitWidth + 12; height: 22; radius: 6
-                                                    color: (colors.textSecondary || "#94a3b8") + "20"
+                                                    color: (colors.surface || "#282840")
+                                                    border.color: (colors.border || "#334155")
+                                                    border.width: 1
                                                     Text {
                                                         id: rawHexLabel2; anchors.centerIn: parent
                                                         text: model.raw_hex
-                                                        color: colors.textSecondary || "#94a3b8"
+                                                        color: colors.text || "#e2e8f0"
                                                         font.pixelSize: 10; font.family: "Consolas"
                                                     }
                                                 }
@@ -2577,14 +2582,14 @@ ApplicationWindow {
                                                     id: bitMapToggleBtn
                                                     width: 28; height: 22; radius: 6
                                                     property bool expanded: false
-                                                    color: expanded ? (colors.accent || "#06b6d4") + "30" : (colors.textSecondary || "#94a3b8") + "15"
-                                                    border.color: expanded ? (colors.accent || "#06b6d4") + "60" : "transparent"
-                                                    border.width: expanded ? 1 : 0
+                                                    color: expanded ? "#f59e0b" : "#f59e0b30"
+                                                    border.color: expanded ? "#f59e0b" : "#f59e0b60"
+                                                    border.width: 1
 
                                                     Text {
                                                         anchors.centerIn: parent
-                                                        text: bitMapToggleBtn.expanded ? "▼" : "⊞"
-                                                        color: bitMapToggleBtn.expanded ? (colors.accent || "#06b6d4") : (colors.textSecondary || "#94a3b8")
+                                                        text: bitMapToggleBtn.expanded ? "\u25BC" : "\u229e"
+                                                        color: bitMapToggleBtn.expanded ? "#1e1e2e" : "#f59e0b"
                                                         font.pixelSize: 11; font.bold: true
                                                     }
 
@@ -2735,224 +2740,233 @@ ApplicationWindow {
                                             Component.onCompleted: requestPaint()
                                         }
 
-                                        // ── Collapsible Bit-Map Panel ──
-                                        Rectangle {
-                                            id: bitMapPanel
+                                        // ── Collapsible Bit-Map Panel (lazy-loaded) ──
+                                        Loader {
+                                            id: bitMapLoader
                                             Layout.fillWidth: true
-                                            Layout.preferredHeight: bitMapToggleBtn.expanded ? bitMapContent.implicitHeight + 16 : 0
-                                            Layout.leftMargin: 4; Layout.rightMargin: 4
+                                            active: bitMapToggleBtn.expanded
                                             visible: bitMapToggleBtn.expanded
-                                            clip: true
-                                            radius: 8
-                                            color: (colors.background || "#1e1e2e") + "C0"
-                                            border.color: (colors.border || "#334155") + "60"
-                                            border.width: 1
+                                            Layout.leftMargin: 4; Layout.rightMargin: 4
 
-                                            Behavior on Layout.preferredHeight {
-                                                NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
+                                            // Refresh data when loader activates or data is stale
+                                            onActiveChanged: {
+                                                if (active && panel.bitMapStale) {
+                                                    panel.bitMapData = graphManager.getBitMapData(panel.graphId, panel.hkIndex)
+                                                    panel.bitMapStale = false
+                                                }
                                             }
 
-                                            Column {
-                                                id: bitMapContent
-                                                anchors.left: parent.left; anchors.right: parent.right
-                                                anchors.top: parent.top
-                                                anchors.margins: 8
-                                                spacing: 3
+                                            sourceComponent: Rectangle {
+                                                id: bitMapPanel
+                                                implicitHeight: bitMapContent.implicitHeight + 16
+                                                radius: 8
+                                                color: (colors.background || "#1e1e2e") + "C0"
+                                                border.color: (colors.border || "#334155") + "60"
+                                                border.width: 1
+                                                clip: true
 
-                                                property int activeFieldIdx: model.index
-                                                property var bmData: panel.bitMapData
+                                                Column {
+                                                    id: bitMapContent
+                                                    anchors.left: parent.left; anchors.right: parent.right
+                                                    anchors.top: parent.top
+                                                    anchors.margins: 8
+                                                    spacing: 3
 
-                                                // Header
-                                                Row {
-                                                    spacing: 6
-                                                    Text {
-                                                        text: "⊞ BIT MAP"
-                                                        color: colors.accent || "#06b6d4"
-                                                        font.pixelSize: 10; font.bold: true; font.family: "Consolas"
-                                                    }
-                                                    Text {
-                                                        text: "— " + model.name
-                                                        color: colors.textSecondary || "#94a3b8"
-                                                        font.pixelSize: 10; font.family: "Consolas"
-                                                    }
-                                                }
+                                                    property int activeFieldIdx: model.index
+                                                    property var bmData: panel.bitMapData
 
-                                                // Word rows
-                                                Repeater {
-                                                    model: bitMapContent.bmData ? bitMapContent.bmData.words : []
-
+                                                    // Header
                                                     Row {
-                                                        id: wordRow
-                                                        required property var modelData
-                                                        required property int index
-                                                        spacing: 2
-
-                                                        // DW label
+                                                        spacing: 6
                                                         Text {
-                                                            text: "DW" + wordRow.index
-                                                            color: (colors.textSecondary || "#94a3b8") + "90"
-                                                            font.pixelSize: 9; font.family: "Consolas"; font.bold: true
-                                                            width: 28
-                                                            horizontalAlignment: Text.AlignRight
-                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            text: "\u229e BIT MAP"
+                                                            color: colors.accent || "#06b6d4"
+                                                            font.pixelSize: 10; font.bold: true; font.family: "Consolas"
                                                         }
+                                                        Text {
+                                                            text: "\u2014 " + model.name
+                                                            color: colors.textSecondary || "#94a3b8"
+                                                            font.pixelSize: 10; font.family: "Consolas"
+                                                        }
+                                                    }
 
-                                                        Item { width: 4; height: 1 }
+                                                    // Word rows
+                                                    Repeater {
+                                                        model: bitMapContent.bmData ? bitMapContent.bmData.words : []
 
-                                                        // 16 bit cells
+                                                        Row {
+                                                            id: wordRow
+                                                            required property var modelData
+                                                            required property int index
+                                                            spacing: 2
+
+                                                            // DW label
+                                                            Text {
+                                                                text: "DW" + wordRow.index
+                                                                color: (colors.textSecondary || "#94a3b8") + "90"
+                                                                font.pixelSize: 9; font.family: "Consolas"; font.bold: true
+                                                                width: 28
+                                                                horizontalAlignment: Text.AlignRight
+                                                                anchors.verticalCenter: parent.verticalCenter
+                                                            }
+
+                                                            Item { width: 4; height: 1 }
+
+                                                            // 16 bit cells
+                                                            Repeater {
+                                                                model: wordRow.modelData.bits
+
+                                                                Rectangle {
+                                                                    id: bitCell
+                                                                    required property var modelData
+                                                                    required property int index
+
+                                                                    property bool isActiveField: modelData.field_idx === bitMapContent.activeFieldIdx
+                                                                    property bool isReserved: modelData.is_reserved
+                                                                    property string fieldColor: modelData.field_color
+
+                                                                    width: Math.max(12, (bitMapPanel.width - 90) / 16)
+                                                                    height: 16
+                                                                    radius: 2
+
+                                                                    color: isReserved ? "#33333380"
+                                                                         : isActiveField ? fieldColor + "90"
+                                                                         : fieldColor + "35"
+                                                                    border.color: isActiveField ? fieldColor : "transparent"
+                                                                    border.width: isActiveField ? 1.5 : 0
+
+                                                                    // Subtle pulse for active field
+                                                                    SequentialAnimation on opacity {
+                                                                        running: bitCell.isActiveField
+                                                                        loops: Animation.Infinite
+                                                                        NumberAnimation { to: 0.75; duration: 800; easing.type: Easing.InOutSine }
+                                                                        NumberAnimation { to: 1.0; duration: 800; easing.type: Easing.InOutSine }
+                                                                    }
+
+                                                                    Text {
+                                                                        anchors.centerIn: parent
+                                                                        text: bitCell.modelData.value.toString()
+                                                                        color: bitCell.isActiveField ? "#ffffff"
+                                                                             : bitCell.isReserved ? "#666666"
+                                                                             : "#e0e0e0"
+                                                                        font.pixelSize: 8; font.family: "Consolas"; font.bold: bitCell.isActiveField
+                                                                    }
+
+                                                                    // Separator every 4 bits
+                                                                    Rectangle {
+                                                                        visible: (bitCell.index > 0) && (bitCell.index % 4 === 0)
+                                                                        anchors.left: parent.left; anchors.leftMargin: -1
+                                                                        anchors.top: parent.top; anchors.bottom: parent.bottom
+                                                                        width: 1
+                                                                        color: (colors.border || "#334155") + "80"
+                                                                    }
+
+                                                                    MouseArea {
+                                                                        id: bitHoverArea
+                                                                        anchors.fill: parent
+                                                                        hoverEnabled: true
+                                                                    }
+
+                                                                    ToolTip {
+                                                                        visible: bitHoverArea.containsMouse
+                                                                        delay: 200
+                                                                        contentItem: Column {
+                                                                            spacing: 2
+                                                                            Text {
+                                                                                text: bitCell.modelData.field_name
+                                                                                color: bitCell.fieldColor
+                                                                                font.pixelSize: 11; font.bold: true; font.family: "Consolas"
+                                                                            }
+                                                                            Text {
+                                                                                text: "DW" + wordRow.index + " bit " + bitCell.index + "  (offset " + bitCell.modelData.offset + ")"
+                                                                                color: colors.textSecondary || "#94a3b8"
+                                                                                font.pixelSize: 10; font.family: "Consolas"
+                                                                            }
+                                                                            Text {
+                                                                                text: "Bit: " + bitCell.modelData.value
+                                                                                color: colors.text || "#e2e8f0"
+                                                                                font.pixelSize: 10; font.family: "Consolas"
+                                                                            }
+                                                                            Text {
+                                                                                visible: !bitCell.isReserved && bitCell.modelData.field_decoded !== undefined
+                                                                                text: "Valor: " + (bitCell.modelData.field_decoded || "")
+                                                                                color: colors.accent || "#06b6d4"
+                                                                                font.pixelSize: 10; font.bold: true; font.family: "Consolas"
+                                                                            }
+                                                                            Text {
+                                                                                visible: !bitCell.isReserved && bitCell.modelData.field_type !== undefined
+                                                                                text: "Tipo: " + (bitCell.modelData.field_type || "")
+                                                                                color: (colors.textSecondary || "#94a3b8") + "90"
+                                                                                font.pixelSize: 9; font.family: "Consolas"
+                                                                            }
+                                                                        }
+                                                                        background: Rectangle {
+                                                                            color: colors.surface || "#282840"
+                                                                            border.color: bitCell.fieldColor
+                                                                            border.width: 1; radius: 6
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+
+                                                            Item { width: 4; height: 1 }
+
+                                                            // Hex value for the word
+                                                            Text {
+                                                                text: wordRow.modelData.hex
+                                                                color: (colors.textSecondary || "#94a3b8") + "80"
+                                                                font.pixelSize: 9; font.family: "Consolas"
+                                                                anchors.verticalCenter: parent.verticalCenter
+                                                            }
+                                                        }
+                                                    }
+
+                                                    // Legend row
+                                                    Flow {
+                                                        width: parent.width
+                                                        spacing: 6
+                                                        topPadding: 4
+
                                                         Repeater {
-                                                            model: wordRow.modelData.bits
+                                                            model: bitMapContent.bmData ? bitMapContent.bmData.fields : []
 
-                                                            Rectangle {
-                                                                id: bitCell
+                                                            Row {
                                                                 required property var modelData
                                                                 required property int index
+                                                                spacing: 3
 
-                                                                property bool isActiveField: modelData.field_idx === bitMapContent.activeFieldIdx
-                                                                property bool isReserved: modelData.is_reserved
-                                                                property string fieldColor: modelData.field_color
-
-                                                                width: Math.max(12, (bitMapPanel.width - 90) / 16)
-                                                                height: 16
-                                                                radius: 2
-
-                                                                color: isReserved ? "#33333380"
-                                                                     : isActiveField ? fieldColor + "90"
-                                                                     : fieldColor + "35"
-                                                                border.color: isActiveField ? fieldColor : "transparent"
-                                                                border.width: isActiveField ? 1.5 : 0
-
-                                                                // Subtle pulse for active field
-                                                                SequentialAnimation on opacity {
-                                                                    running: bitCell.isActiveField
-                                                                    loops: Animation.Infinite
-                                                                    NumberAnimation { to: 0.75; duration: 800; easing.type: Easing.InOutSine }
-                                                                    NumberAnimation { to: 1.0; duration: 800; easing.type: Easing.InOutSine }
-                                                                }
-
-                                                                Text {
-                                                                    anchors.centerIn: parent
-                                                                    text: bitCell.modelData.value.toString()
-                                                                    color: bitCell.isActiveField ? "#ffffff"
-                                                                         : bitCell.isReserved ? "#666666"
-                                                                         : "#e0e0e0"
-                                                                    font.pixelSize: 8; font.family: "Consolas"; font.bold: bitCell.isActiveField
-                                                                }
-
-                                                                // Separator every 4 bits
                                                                 Rectangle {
-                                                                    visible: (bitCell.index > 0) && (bitCell.index % 4 === 0)
-                                                                    anchors.left: parent.left; anchors.leftMargin: -1
-                                                                    anchors.top: parent.top; anchors.bottom: parent.bottom
-                                                                    width: 1
-                                                                    color: (colors.border || "#334155") + "80"
+                                                                    width: 8; height: 8; radius: 2
+                                                                    color: modelData.color
+                                                                    opacity: index === bitMapContent.activeFieldIdx ? 1.0 : 0.5
+                                                                    anchors.verticalCenter: parent.verticalCenter
                                                                 }
-
-                                                                MouseArea {
-                                                                    id: bitHoverArea
-                                                                    anchors.fill: parent
-                                                                    hoverEnabled: true
-                                                                }
-
-                                                                ToolTip {
-                                                                    visible: bitHoverArea.containsMouse
-                                                                    delay: 200
-                                                                    contentItem: Column {
-                                                                        spacing: 2
-                                                                        Text {
-                                                                            text: bitCell.modelData.field_name
-                                                                            color: bitCell.fieldColor
-                                                                            font.pixelSize: 11; font.bold: true; font.family: "Consolas"
-                                                                        }
-                                                                        Text {
-                                                                            text: "DW" + wordRow.index + " bit " + bitCell.index + "  (offset " + bitCell.modelData.offset + ")"
-                                                                            color: colors.textSecondary || "#94a3b8"
-                                                                            font.pixelSize: 10; font.family: "Consolas"
-                                                                        }
-                                                                        Text {
-                                                                            text: "Bit: " + bitCell.modelData.value
-                                                                            color: colors.text || "#e2e8f0"
-                                                                            font.pixelSize: 10; font.family: "Consolas"
-                                                                        }
-                                                                        Text {
-                                                                            visible: !bitCell.isReserved && bitCell.modelData.field_decoded !== undefined
-                                                                            text: "Valor: " + (bitCell.modelData.field_decoded || "")
-                                                                            color: colors.accent || "#06b6d4"
-                                                                            font.pixelSize: 10; font.bold: true; font.family: "Consolas"
-                                                                        }
-                                                                        Text {
-                                                                            visible: !bitCell.isReserved && bitCell.modelData.field_type !== undefined
-                                                                            text: "Tipo: " + (bitCell.modelData.field_type || "")
-                                                                            color: (colors.textSecondary || "#94a3b8") + "90"
-                                                                            font.pixelSize: 9; font.family: "Consolas"
-                                                                        }
-                                                                    }
-                                                                    background: Rectangle {
-                                                                        color: colors.surface || "#282840"
-                                                                        border.color: bitCell.fieldColor
-                                                                        border.width: 1; radius: 6
-                                                                    }
+                                                                Text {
+                                                                    text: modelData.name
+                                                                    color: index === bitMapContent.activeFieldIdx
+                                                                           ? (colors.text || "#e2e8f0")
+                                                                           : (colors.textSecondary || "#94a3b8") + "80"
+                                                                    font.pixelSize: 8; font.family: "Consolas"
+                                                                    font.bold: index === bitMapContent.activeFieldIdx
+                                                                    anchors.verticalCenter: parent.verticalCenter
                                                                 }
                                                             }
                                                         }
 
-                                                        Item { width: 4; height: 1 }
-
-                                                        // Hex value for the word
-                                                        Text {
-                                                            text: wordRow.modelData.hex
-                                                            color: (colors.textSecondary || "#94a3b8") + "80"
-                                                            font.pixelSize: 9; font.family: "Consolas"
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                        }
-                                                    }
-                                                }
-
-                                                // Legend row
-                                                Flow {
-                                                    width: parent.width
-                                                    spacing: 6
-                                                    topPadding: 4
-
-                                                    Repeater {
-                                                        model: bitMapContent.bmData ? bitMapContent.bmData.fields : []
-
+                                                        // Reserved legend
                                                         Row {
-                                                            required property var modelData
-                                                            required property int index
                                                             spacing: 3
-
                                                             Rectangle {
                                                                 width: 8; height: 8; radius: 2
-                                                                color: modelData.color
-                                                                opacity: index === bitMapContent.activeFieldIdx ? 1.0 : 0.5
+                                                                color: "#555555"
                                                                 anchors.verticalCenter: parent.verticalCenter
                                                             }
                                                             Text {
-                                                                text: modelData.name
-                                                                color: index === bitMapContent.activeFieldIdx
-                                                                       ? (colors.text || "#e2e8f0")
-                                                                       : (colors.textSecondary || "#94a3b8") + "80"
-                                                                font.pixelSize: 8; font.family: "Consolas"
-                                                                font.bold: index === bitMapContent.activeFieldIdx
+                                                                text: "Reserved"
+                                                                color: (colors.textSecondary || "#94a3b8") + "60"
+                                                                font.pixelSize: 8; font.family: "Consolas"; font.italic: true
                                                                 anchors.verticalCenter: parent.verticalCenter
                                                             }
-                                                        }
-                                                    }
-
-                                                    // Reserved legend
-                                                    Row {
-                                                        spacing: 3
-                                                        Rectangle {
-                                                            width: 8; height: 8; radius: 2
-                                                            color: "#555555"
-                                                            anchors.verticalCenter: parent.verticalCenter
-                                                        }
-                                                        Text {
-                                                            text: "Reserved"
-                                                            color: (colors.textSecondary || "#94a3b8") + "60"
-                                                            font.pixelSize: 8; font.family: "Consolas"; font.italic: true
-                                                            anchors.verticalCenter: parent.verticalCenter
                                                         }
                                                     }
                                                 }
@@ -2973,6 +2987,21 @@ ApplicationWindow {
                             visible: bus1553Container.currentTab === 1
 
                             property int targetLine: bus1553Container.rawLogTargetLine
+                            property var rawSearchResults: []
+                            property int rawSearchIdx: -1
+                            property var bookmarkedLines: ({})   // line_no → true
+                            property var rawLogStats: ({})
+                            property bool filterHK: true
+                            property bool filterCMD: true
+                            property bool filterFB: true
+                            property bool filterSync: true
+                            property bool filterOther: true
+                            property bool hasActiveFilter: !filterHK || !filterCMD || !filterFB || !filterSync || !filterOther
+
+                            function loadStats() {
+                                rawLogStats = graphManager.getRawLogStats(panel.graphId);
+                            }
+                            Component.onCompleted: loadStats()
 
                             function syncToHK() {
                                 if (panel.hkIndex >= 0 && panel.hkCount > 0) {
@@ -2989,16 +3018,16 @@ ApplicationWindow {
                                 }
                             }
 
-                            // Header bar with line info
+                            // Header bar with line info and search
                             Rectangle {
                                 id: rawLogHeader
                                 anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-                                height: 32; radius: 4
+                                height: 36; radius: 4
                                 color: colors.surface || "#282840"
 
                                 RowLayout {
                                     anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
-                                    spacing: 8
+                                    spacing: 6
 
                                     Image {
                                         source: iconSource("fa5s.file-code", colors.accent || "#06b6d4", 13)
@@ -3009,7 +3038,107 @@ ApplicationWindow {
                                         color: colors.text || "#e2e8f0"
                                         font.pixelSize: 13; font.bold: true
                                     }
+
+                                    // ── Search / Go-to field ──
+                                    Rectangle {
+                                        Layout.preferredWidth: 220; height: 26; radius: 4
+                                        color: (colors.background || "#1e1b2e") + "B0"
+                                        border.color: rawSearchField.activeFocus ? (colors.accent || "#06b6d4") : (colors.border || "#334155")
+                                        border.width: 1
+
+                                        RowLayout {
+                                            anchors.fill: parent; anchors.leftMargin: 6; anchors.rightMargin: 4
+                                            spacing: 4
+                                            Image {
+                                                source: iconSource("fa5s.search", colors.textSecondary || "#94a3b8", 11)
+                                                sourceSize: Qt.size(11, 11); smooth: true
+                                            }
+                                            TextInput {
+                                                id: rawSearchField
+                                                Layout.fillWidth: true
+                                                color: colors.text || "#e2e8f0"
+                                                font.pixelSize: 11; font.family: "Consolas"
+                                                clip: true
+                                                selectByMouse: true
+                                                property string placeholder: tr("raw_search_placeholder") || "Search / Go to line..."
+                                                Text {
+                                                    anchors.fill: parent; anchors.verticalCenter: parent.verticalCenter
+                                                    text: rawSearchField.placeholder
+                                                    color: (colors.textSecondary || "#94a3b8") + "80"
+                                                    font: rawSearchField.font
+                                                    visible: !rawSearchField.text && !rawSearchField.activeFocus
+                                                }
+                                                onAccepted: {
+                                                    var q = text.trim();
+                                                    if (!q) return;
+                                                    // Try as line number first
+                                                    var num = parseInt(q);
+                                                    if (!isNaN(num) && num > 0 && num <= bus1553Container.rawLogTotalLines) {
+                                                        bus1553Container.rawLogTargetLine = num - 1;
+                                                        rawLogListView.positionViewAtIndex(Math.max(0, num - 3), ListView.Beginning);
+                                                        rawLogViewer.rawSearchResults = [];
+                                                        rawLogViewer.rawSearchIdx = -1;
+                                                        return;
+                                                    }
+                                                    // Text search
+                                                    rawLogViewer.rawSearchResults = graphManager.findRawLogLines(panel.graphId, q);
+                                                    rawLogViewer.rawSearchIdx = rawLogViewer.rawSearchResults.length > 0 ? 0 : -1;
+                                                    if (rawLogViewer.rawSearchIdx >= 0) {
+                                                        var ln = rawLogViewer.rawSearchResults[0].line_no;
+                                                        bus1553Container.rawLogTargetLine = ln;
+                                                        rawLogListView.positionViewAtIndex(Math.max(0, ln - 2), ListView.Beginning);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Search result navigation
+                                    Text {
+                                        visible: rawLogViewer.rawSearchResults.length > 0
+                                        text: (rawLogViewer.rawSearchIdx + 1) + "/" + rawLogViewer.rawSearchResults.length
+                                        color: colors.accent || "#06b6d4"
+                                        font.pixelSize: 10; font.family: "Consolas"
+                                    }
+                                    // Next match
+                                    Rectangle {
+                                        visible: rawLogViewer.rawSearchResults.length > 1
+                                        width: 22; height: 22; radius: 4
+                                        color: rawNextMA.containsMouse ? (colors.accent || "#06b6d4") + "30" : "transparent"
+                                        Text { anchors.centerIn: parent; text: "▼"; color: colors.textSecondary || "#94a3b8"; font.pixelSize: 10 }
+                                        MouseArea {
+                                            id: rawNextMA; anchors.fill: parent; hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                if (rawLogViewer.rawSearchResults.length === 0) return;
+                                                rawLogViewer.rawSearchIdx = (rawLogViewer.rawSearchIdx + 1) % rawLogViewer.rawSearchResults.length;
+                                                var ln = rawLogViewer.rawSearchResults[rawLogViewer.rawSearchIdx].line_no;
+                                                bus1553Container.rawLogTargetLine = ln;
+                                                rawLogListView.positionViewAtIndex(Math.max(0, ln - 2), ListView.Beginning);
+                                            }
+                                        }
+                                    }
+                                    // Prev match
+                                    Rectangle {
+                                        visible: rawLogViewer.rawSearchResults.length > 1
+                                        width: 22; height: 22; radius: 4
+                                        color: rawPrevMA.containsMouse ? (colors.accent || "#06b6d4") + "30" : "transparent"
+                                        Text { anchors.centerIn: parent; text: "▲"; color: colors.textSecondary || "#94a3b8"; font.pixelSize: 10 }
+                                        MouseArea {
+                                            id: rawPrevMA; anchors.fill: parent; hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                if (rawLogViewer.rawSearchResults.length === 0) return;
+                                                rawLogViewer.rawSearchIdx = (rawLogViewer.rawSearchIdx - 1 + rawLogViewer.rawSearchResults.length) % rawLogViewer.rawSearchResults.length;
+                                                var ln = rawLogViewer.rawSearchResults[rawLogViewer.rawSearchIdx].line_no;
+                                                bus1553Container.rawLogTargetLine = ln;
+                                                rawLogListView.positionViewAtIndex(Math.max(0, ln - 2), ListView.Beginning);
+                                            }
+                                        }
+                                    }
+
                                     Item { Layout.fillWidth: true }
+
                                     Text {
                                         text: tr("raw_line") + " " + (bus1553Container.rawLogTargetLine + 1) + " / " + bus1553Container.rawLogTotalLines
                                         color: colors.textSecondary || "#94a3b8"
@@ -3029,12 +3158,326 @@ ApplicationWindow {
                                     }
                                 }
                             }
+                            // ── Toolbar: Filters + Error Nav + Bookmarks ──
+                            Rectangle {
+                                id: rawLogToolbar
+                                anchors.left: parent.left; anchors.right: parent.right
+                                anchors.top: rawLogHeader.bottom; anchors.topMargin: 2
+                                height: 30; radius: 4
+                                color: (colors.surface || "#282840") + "80"
+
+                                RowLayout {
+                                    anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+                                    spacing: 4
+
+                                    // ── Filter chips ──
+                                    Repeater {
+                                        model: [
+                                            { key: "hk",   label: "HK",   col: "#06b6d4" },
+                                            { key: "cmd",  label: "CMD",  col: "#f59e0b" },
+                                            { key: "fb",   label: "FB",   col: "#8b5cf6" },
+                                            { key: "sync", label: "SYNC", col: "#10b981" },
+                                            { key: "other",label: "OTHER",col: "#94a3b8" }
+                                        ]
+
+                                        Rectangle {
+                                            required property var modelData
+                                            required property int index
+                                            property bool active: {
+                                                switch(modelData.key) {
+                                                    case "hk": return rawLogViewer.filterHK;
+                                                    case "cmd": return rawLogViewer.filterCMD;
+                                                    case "fb": return rawLogViewer.filterFB;
+                                                    case "sync": return rawLogViewer.filterSync;
+                                                    case "other": return rawLogViewer.filterOther;
+                                                    default: return true;
+                                                }
+                                            }
+                                            width: chipLabel.implicitWidth + countLabel.implicitWidth + 18; height: 22; radius: 4
+                                            color: active ? modelData.col + "30" : (colors.surface || "#282840")
+                                            border.color: active ? modelData.col + "60" : (colors.border || "#334155") + "40"
+                                            border.width: 1
+
+                                            Row {
+                                                anchors.centerIn: parent; spacing: 4
+                                                Text {
+                                                    id: chipLabel
+                                                    text: modelData.label
+                                                    color: active ? modelData.col : (colors.textSecondary || "#94a3b8") + "60"
+                                                    font.pixelSize: 9; font.bold: true; font.family: "Consolas"
+                                                }
+                                                Text {
+                                                    id: countLabel
+                                                    text: rawLogViewer.rawLogStats[modelData.key] !== undefined
+                                                        ? rawLogViewer.rawLogStats[modelData.key].toString() : "0"
+                                                    color: active ? modelData.col + "B0" : (colors.textSecondary || "#94a3b8") + "40"
+                                                    font.pixelSize: 8; font.family: "Consolas"
+                                                }
+                                            }
+
+                                            MouseArea {
+                                                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    switch(modelData.key) {
+                                                        case "hk": rawLogViewer.filterHK = !rawLogViewer.filterHK; break;
+                                                        case "cmd": rawLogViewer.filterCMD = !rawLogViewer.filterCMD; break;
+                                                        case "fb": rawLogViewer.filterFB = !rawLogViewer.filterFB; break;
+                                                        case "sync": rawLogViewer.filterSync = !rawLogViewer.filterSync; break;
+                                                        case "other": rawLogViewer.filterOther = !rawLogViewer.filterOther; break;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Separator
+                                    Rectangle { width: 1; height: 18; color: (colors.border || "#334155") + "40"; Layout.alignment: Qt.AlignVCenter }
+
+                                    // ── Error navigation ──
+                                    Rectangle {
+                                        width: errNavRow.implicitWidth + 12; height: 22; radius: 4
+                                        color: (rawLogViewer.rawLogStats.errors || 0) > 0 ? "#ef444420" : "transparent"
+                                        border.color: (rawLogViewer.rawLogStats.errors || 0) > 0 ? "#ef444440" : (colors.border || "#334155") + "30"
+                                        border.width: 1
+                                        visible: true
+
+                                        Row {
+                                            id: errNavRow; anchors.centerIn: parent; spacing: 3
+                                            Text {
+                                                text: "◀"; color: "#f87171"; font.pixelSize: 9
+                                                MouseArea {
+                                                    anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                                    onClicked: {
+                                                        var ln = graphManager.nextErrorLine(panel.graphId, bus1553Container.rawLogTargetLine, false);
+                                                        if (ln >= 0) { bus1553Container.rawLogTargetLine = ln; rawLogListView.positionViewAtIndex(Math.max(0, ln - 2), ListView.Beginning); }
+                                                    }
+                                                }
+                                            }
+                                            Text {
+                                                text: "ERR " + (rawLogViewer.rawLogStats.errors || 0)
+                                                color: (rawLogViewer.rawLogStats.errors || 0) > 0 ? "#f87171" : (colors.textSecondary || "#94a3b8") + "60"
+                                                font.pixelSize: 9; font.bold: true; font.family: "Consolas"
+                                            }
+                                            Text {
+                                                text: "▶"; color: "#f87171"; font.pixelSize: 9
+                                                MouseArea {
+                                                    anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                                    onClicked: {
+                                                        var ln = graphManager.nextErrorLine(panel.graphId, bus1553Container.rawLogTargetLine, true);
+                                                        if (ln >= 0) { bus1553Container.rawLogTargetLine = ln; rawLogListView.positionViewAtIndex(Math.max(0, ln - 2), ListView.Beginning); }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // ── Warning navigation ──
+                                    Rectangle {
+                                        width: warnNavRow.implicitWidth + 12; height: 22; radius: 4
+                                        color: (rawLogViewer.rawLogStats.warnings || 0) > 0 ? "#f59e0b20" : "transparent"
+                                        border.color: (rawLogViewer.rawLogStats.warnings || 0) > 0 ? "#f59e0b40" : (colors.border || "#334155") + "30"
+                                        border.width: 1
+
+                                        Row {
+                                            id: warnNavRow; anchors.centerIn: parent; spacing: 3
+                                            Text {
+                                                text: "◀"; color: "#fbbf24"; font.pixelSize: 9
+                                                MouseArea {
+                                                    anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                                    onClicked: {
+                                                        var ln = graphManager.nextWarnLine(panel.graphId, bus1553Container.rawLogTargetLine, false);
+                                                        if (ln >= 0) { bus1553Container.rawLogTargetLine = ln; rawLogListView.positionViewAtIndex(Math.max(0, ln - 2), ListView.Beginning); }
+                                                    }
+                                                }
+                                            }
+                                            Text {
+                                                text: "WARN " + (rawLogViewer.rawLogStats.warnings || 0)
+                                                color: (rawLogViewer.rawLogStats.warnings || 0) > 0 ? "#fbbf24" : (colors.textSecondary || "#94a3b8") + "60"
+                                                font.pixelSize: 9; font.bold: true; font.family: "Consolas"
+                                            }
+                                            Text {
+                                                text: "▶"; color: "#fbbf24"; font.pixelSize: 9
+                                                MouseArea {
+                                                    anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                                    onClicked: {
+                                                        var ln = graphManager.nextWarnLine(panel.graphId, bus1553Container.rawLogTargetLine, true);
+                                                        if (ln >= 0) { bus1553Container.rawLogTargetLine = ln; rawLogListView.positionViewAtIndex(Math.max(0, ln - 2), ListView.Beginning); }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Separator
+                                    Rectangle { width: 1; height: 18; color: (colors.border || "#334155") + "40"; Layout.alignment: Qt.AlignVCenter }
+
+                                    // ── Bookmark navigation ──
+                                    Rectangle {
+                                        width: bmNavRow.implicitWidth + 12; height: 22; radius: 4
+                                        color: Object.keys(rawLogViewer.bookmarkedLines).length > 0 ? "#60a5fa20" : "transparent"
+                                        border.color: Object.keys(rawLogViewer.bookmarkedLines).length > 0 ? "#60a5fa40" : (colors.border || "#334155") + "30"
+                                        border.width: 1
+
+                                        Row {
+                                            id: bmNavRow; anchors.centerIn: parent; spacing: 3
+                                            Text {
+                                                text: "◀"; color: "#60a5fa"; font.pixelSize: 9
+                                                MouseArea {
+                                                    anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                                    onClicked: {
+                                                        var ln = graphManager.nextBookmark(panel.graphId, bus1553Container.rawLogTargetLine, false);
+                                                        if (ln >= 0) { bus1553Container.rawLogTargetLine = ln; rawLogListView.positionViewAtIndex(Math.max(0, ln - 2), ListView.Beginning); }
+                                                    }
+                                                }
+                                            }
+                                            Text {
+                                                text: "🔖 " + Object.keys(rawLogViewer.bookmarkedLines).length
+                                                color: Object.keys(rawLogViewer.bookmarkedLines).length > 0 ? "#60a5fa" : (colors.textSecondary || "#94a3b8") + "60"
+                                                font.pixelSize: 9; font.bold: true; font.family: "Consolas"
+                                            }
+                                            Text {
+                                                text: "▶"; color: "#60a5fa"; font.pixelSize: 9
+                                                MouseArea {
+                                                    anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                                    onClicked: {
+                                                        var ln = graphManager.nextBookmark(panel.graphId, bus1553Container.rawLogTargetLine, true);
+                                                        if (ln >= 0) { bus1553Container.rawLogTargetLine = ln; rawLogListView.positionViewAtIndex(Math.max(0, ln - 2), ListView.Beginning); }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Item { Layout.fillWidth: true }
+
+                                    // ── Help button ──
+                                    Rectangle {
+                                        id: toolbarHelpBtn
+                                        width: 20; height: 20; radius: 10
+                                        color: toolbarHelpMa.containsMouse ? "#60a5fa30" : "transparent"
+                                        border.color: "#60a5fa60"; border.width: 1
+                                        Layout.alignment: Qt.AlignVCenter
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "?"
+                                            color: "#60a5fa"; font.pixelSize: 11; font.bold: true; font.family: "Consolas"
+                                        }
+                                        MouseArea {
+                                            id: toolbarHelpMa
+                                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor; hoverEnabled: true
+                                            onClicked: toolbarHelpPopup.visible = !toolbarHelpPopup.visible
+                                        }
+                                    }
+                                }
+
+                                // ── Help popup (reparented to rawLogViewer for z-order) ──
+                                Rectangle {
+                                    id: toolbarHelpPopup
+                                    parent: rawLogViewer
+                                    visible: false
+                                    anchors.right: parent.right; anchors.rightMargin: 8
+                                    y: rawLogToolbar.y + rawLogToolbar.height + 4
+                                    width: 420; radius: 8; z: 200
+                                    height: helpCol.implicitHeight + 20
+                                    color: "#020617"; border.color: "#475569"; border.width: 2
+
+                                    // Close on click outside
+                                    MouseArea {
+                                        parent: rawLogViewer
+                                        anchors.fill: parent; z: 199
+                                        visible: toolbarHelpPopup.visible
+                                        onClicked: toolbarHelpPopup.visible = false
+                                    }
+
+                                    Column {
+                                        id: helpCol
+                                        anchors.fill: parent; anchors.margins: 10; spacing: 8
+
+                                        Text {
+                                            text: "Barra de filtros del visor de datos crudos"
+                                            color: "#facc15"; font.pixelSize: 11; font.bold: true; font.family: "Consolas"
+                                        }
+                                        Rectangle { width: parent.width; height: 1; color: "#33415540" }
+
+                                        // Filter chips
+                                        Row {
+                                            spacing: 6
+                                            Rectangle { width: 10; height: 10; radius: 3; color: "#06b6d4"; anchors.verticalCenter: parent.verticalCenter }
+                                            Text {
+                                                width: 390
+                                                text: "<b style='color:#06b6d4'>HK</b> · <b style='color:#f59e0b'>CMD</b> · <b style='color:#8b5cf6'>FB</b> · <b style='color:#10b981'>SYNC</b> · <b style='color:#94a3b8'>OTHER</b><br/>" +
+                                                      "<font color='#94a3b8'>Filtros por tipo de mensaje MIL-STD-1553. Haz clic para mostrar/ocultar cada tipo. " +
+                                                      "El número indica cuántos mensajes hay de ese tipo.</font>"
+                                                color: "#e2e8f0"; font.pixelSize: 9; font.family: "Consolas"
+                                                textFormat: Text.RichText; wrapMode: Text.WordWrap
+                                            }
+                                        }
+
+                                        Row {
+                                            spacing: 6
+                                            Rectangle { width: 10; height: 10; radius: 3; color: "#06b6d4"; anchors.verticalCenter: parent.verticalCenter }
+                                            Text {
+                                                width: 390
+                                                text: "<b style='color:#e2e8f0'>HK</b> = Housekeeping (SA3 T) — Telemetría periódica del BMS<br/>" +
+                                                      "<b style='color:#e2e8f0'>CMD</b> = Command (SA15-26 R) — Comandos enviados al BMS<br/>" +
+                                                      "<b style='color:#e2e8f0'>FB</b> = Feedback (SA15-26 T) — Respuestas del BMS (incluye celdas)<br/>" +
+                                                      "<b style='color:#e2e8f0'>SYNC</b> = Sincronización del bus<br/>" +
+                                                      "<b style='color:#e2e8f0'>OTHER</b> = Otros mensajes no clasificados"
+                                                color: "#94a3b8"; font.pixelSize: 9; font.family: "Consolas"
+                                                textFormat: Text.RichText; wrapMode: Text.WordWrap
+                                            }
+                                        }
+
+                                        Rectangle { width: parent.width; height: 1; color: "#33415540" }
+
+                                        // Error / Warn nav
+                                        Row {
+                                            spacing: 6
+                                            Rectangle { width: 10; height: 10; radius: 3; color: "#ef4444"; anchors.verticalCenter: parent.verticalCenter }
+                                            Text {
+                                                width: 390
+                                                text: "<b style='color:#f87171'>ERR</b> / <b style='color:#fbbf24'>WARN</b><br/>" +
+                                                      "<font color='#94a3b8'>Navegación rápida entre mensajes con errores o advertencias del bus. " +
+                                                      "Usa ◀ ▶ para saltar al error/warning anterior o siguiente.</font>"
+                                                color: "#e2e8f0"; font.pixelSize: 9; font.family: "Consolas"
+                                                textFormat: Text.RichText; wrapMode: Text.WordWrap
+                                            }
+                                        }
+
+                                        // Bookmarks
+                                        Row {
+                                            spacing: 6
+                                            Rectangle { width: 10; height: 10; radius: 3; color: "#60a5fa"; anchors.verticalCenter: parent.verticalCenter }
+                                            Text {
+                                                width: 390
+                                                text: "<b style='color:#60a5fa'>🔖 Marcadores</b><br/>" +
+                                                      "<font color='#94a3b8'>Haz clic en el número de línea para marcar/desmarcar. " +
+                                                      "Usa ◀ ▶ para navegar entre líneas marcadas.</font>"
+                                                color: "#e2e8f0"; font.pixelSize: 9; font.family: "Consolas"
+                                                textFormat: Text.RichText; wrapMode: Text.WordWrap
+                                            }
+                                        }
+
+                                        Rectangle { width: parent.width; height: 1; color: "#33415540" }
+
+                                        // Expand hint
+                                        Text {
+                                            width: parent.width
+                                            text: "<font color='#94a3b8'>▸ Haz clic en un mensaje para expandir y ver los campos ICD decodificados, " +
+                                                  "los valores hexadecimales y las unidades de ingeniería.</font>"
+                                            font.pixelSize: 9; font.family: "Consolas"
+                                            textFormat: Text.RichText; wrapMode: Text.WordWrap
+                                        }
+                                    }
+                                }
+                            }
 
                             // Raw log body
                             ListView {
                                 id: rawLogListView
                                 anchors.left: parent.left; anchors.right: parent.right
-                                anchors.top: rawLogHeader.bottom; anchors.topMargin: 2
+                                anchors.top: rawLogToolbar.bottom; anchors.topMargin: 2
                                 anchors.bottom: parent.bottom
                                 clip: true
                                 boundsBehavior: Flickable.StopAtBounds
@@ -3045,15 +3488,64 @@ ApplicationWindow {
                                     id: rawLineDelegate
                                     required property int index
                                     width: rawLogListView.width
-                                    height: 20
+                                    height: rawDecodeLoader.active ? (20 + rawDecodeLoader.height) : 20
 
                                     // Lazy-load line data
                                     property var lineData: null
                                     property bool isTarget: index === bus1553Container.rawLogTargetLine
                                     property bool isHK: lineData ? lineData.is_hk : false
                                     property bool isRecStart: lineData ? lineData.is_record_start : false
+                                    property bool hasError: lineData ? lineData.has_error : false
+                                    property bool hasWarn: lineData ? lineData.has_warn : false
+                                    property string lineType: lineData ? lineData.type : ""
+                                    property string msgType: lineData ? lineData.msg_type : ""
+                                    property bool expanded: false
+                                    property bool isBookmarked: rawLogViewer.bookmarkedLines[index] === true
+                                    property bool filteredOut: {
+                                        if (!rawLogViewer.hasActiveFilter) return false;
+                                        if (!msgType) return false;
+                                        switch (msgType) {
+                                            case "hk": return !rawLogViewer.filterHK;
+                                            case "cmd": return !rawLogViewer.filterCMD;
+                                            case "fb": return !rawLogViewer.filterFB;
+                                            case "sync": return !rawLogViewer.filterSync;
+                                            default: return !rawLogViewer.filterOther;
+                                        }
+                                    }
+                                    opacity: filteredOut ? 0.15 : 1.0
+
+                                    // Syntax color by line type
+                                    function syntaxColor() {
+                                        if (isTarget) return colors.text || "#e2e8f0";
+                                        switch (lineType) {
+                                            case "record":    return "#60a5fa";  // blue
+                                            case "timestamp": return "#4ade80";  // green
+                                            case "delta":     return "#86efac";  // light green
+                                            case "msg":       return "#c084fc";  // purple
+                                            case "bus":       return hasError ? "#f87171" : hasWarn ? "#fbbf24" : (colors.textSecondary || "#94a3b8");
+                                            case "cw":        return "#fbbf24";  // amber
+                                            case "data":      return "#22d3ee";  // cyan
+                                            case "header":    return colors.textSecondary || "#94a3b8";
+                                            case "separator": return (colors.textSecondary || "#94a3b8") + "50";
+                                            default:          return colors.textSecondary || "#94a3b8";
+                                        }
+                                    }
+
+                                    // Message type badge color
+                                    function msgBadgeColor() {
+                                        switch (msgType) {
+                                            case "hk":   return "#06b6d4";
+                                            case "cmd":  return "#f59e0b";
+                                            case "fb":   return "#8b5cf6";
+                                            case "sync": return "#10b981";
+                                            default:     return "";
+                                        }
+                                    }
 
                                     color: isTarget ? (colors.accent || "#06b6d4") + "30"
+                                         : isBookmarked ? "#60a5fa18"
+                                         : hasError && isRecStart ? "#ef444418"
+                                         : hasWarn && isRecStart ? "#f59e0b10"
                                          : isHK && isRecStart ? (colors.accent || "#06b6d4") + "10"
                                          : isRecStart ? (colors.surface || "#282840") + "60"
                                          : "transparent"
@@ -3062,15 +3554,25 @@ ApplicationWindow {
                                         anchors.fill: parent
                                         onClicked: {
                                             bus1553Container.rawLogTargetLine = index;
-                                            // Buscar el HK index correspondiente a esta línea
+                                            // Toggle decode panel if it's a record start line
+                                            if (rawLineDelegate.isRecStart) {
+                                                rawLineDelegate.expanded = !rawLineDelegate.expanded;
+                                            }
                                             var hkIdx = graphManager.getHKIndexFromRawLine(panel.graphId, index);
                                             if (hkIdx >= 0) {
                                                 panel.hkIndex = hkIdx;
-                                                // Sincronizar la vista principal
                                                 if (typeof panel.loadHKSnapshot === "function") {
                                                     panel.loadHKSnapshot(hkIdx);
                                                 }
                                             }
+                                        }
+                                        onDoubleClicked: {
+                                            // Toggle bookmark on double-click
+                                            var nowBM = graphManager.toggleBookmark(panel.graphId, index);
+                                            var copy = Object.assign({}, rawLogViewer.bookmarkedLines);
+                                            if (nowBM) copy[index] = true;
+                                            else delete copy[index];
+                                            rawLogViewer.bookmarkedLines = copy;
                                         }
                                         cursorShape: Qt.PointingHandCursor
                                     }
@@ -3080,55 +3582,333 @@ ApplicationWindow {
                                         if (lines.length > 0) lineData = lines[0]
                                     }
 
-                                    RowLayout {
-                                        anchors.fill: parent; anchors.leftMargin: 6; anchors.rightMargin: 6
-                                        spacing: 8
+                                    Column {
+                                        anchors.left: parent.left; anchors.right: parent.right
 
-                                        // Line number
-                                        Text {
-                                            text: (index + 1).toString()
-                                            color: rawLineDelegate.isTarget ? (colors.accent || "#06b6d4")
-                                                 : (colors.textSecondary || "#94a3b8") + "80"
-                                            font.pixelSize: 11; font.family: "Consolas"
-                                            Layout.preferredWidth: 50
-                                            horizontalAlignment: Text.AlignRight
+                                        RowLayout {
+                                            width: parent.width; height: 20
+                                            anchors.leftMargin: 6; anchors.rightMargin: 6
+                                            spacing: 6
+
+                                            // Error/Warning left indicator
+                                            Rectangle {
+                                                width: 3; Layout.fillHeight: true
+                                                Layout.topMargin: 2; Layout.bottomMargin: 2
+                                                radius: 1
+                                                color: rawLineDelegate.isTarget ? (colors.accent || "#06b6d4")
+                                                     : rawLineDelegate.hasError ? "#ef4444"
+                                                     : rawLineDelegate.hasWarn ? "#f59e0b"
+                                                     : "transparent"
+                                            }
+
+                                            // Line number
+                                            Text {
+                                                text: (index + 1).toString()
+                                                color: rawLineDelegate.isBookmarked ? "#60a5fa"
+                                                     : rawLineDelegate.isTarget ? (colors.accent || "#06b6d4")
+                                                     : (colors.textSecondary || "#94a3b8") + "80"
+                                                font.pixelSize: 11; font.family: "Consolas"
+                                                Layout.preferredWidth: 42
+                                                horizontalAlignment: Text.AlignRight
+                                            }
+
+                                            // Bookmark indicator
+                                            Text {
+                                                text: rawLineDelegate.isBookmarked ? "🔖" : ""
+                                                font.pixelSize: 8
+                                                Layout.preferredWidth: 12
+                                                Layout.alignment: Qt.AlignVCenter
+                                            }
+
+                                            // Separator
+                                            Rectangle {
+                                                width: 1; Layout.fillHeight: true
+                                                Layout.topMargin: 3; Layout.bottomMargin: 3
+                                                color: (colors.border || "#334155") + "60"
+                                            }
+
+                                            // Message type badge (only on record start lines)
+                                            Rectangle {
+                                                visible: rawLineDelegate.isRecStart && rawLineDelegate.msgBadgeColor() !== ""
+                                                width: visible ? msgBadgeTxt.implicitWidth + 8 : 0; height: 14; radius: 3
+                                                color: rawLineDelegate.msgBadgeColor() ? rawLineDelegate.msgBadgeColor() + "30" : "transparent"
+                                                Text {
+                                                    id: msgBadgeTxt; anchors.centerIn: parent
+                                                    text: rawLineDelegate.msgType.toUpperCase()
+                                                    color: rawLineDelegate.msgBadgeColor() || "#888"
+                                                    font.pixelSize: 8; font.bold: true; font.family: "Consolas"
+                                                }
+                                            }
+
+                                            // HK indicator dot (only for non-badge lines)
+                                            Rectangle {
+                                                visible: !rawLineDelegate.isRecStart && rawLineDelegate.isHK
+                                                width: 6; height: 6; radius: 3
+                                                color: colors.accent || "#06b6d4"
+                                                Layout.alignment: Qt.AlignVCenter
+                                            }
+
+                                            // Expand indicator for record starts
+                                            Text {
+                                                visible: rawLineDelegate.isRecStart
+                                                text: rawLineDelegate.expanded ? "▾" : "▸"
+                                                color: (colors.textSecondary || "#94a3b8") + "80"
+                                                font.pixelSize: 10
+                                                Layout.preferredWidth: 12
+                                            }
+
+                                            // Line text with syntax color
+                                            Text {
+                                                text: rawLineDelegate.lineData ? rawLineDelegate.lineData.text : ""
+                                                color: rawLineDelegate.syntaxColor()
+                                                font.pixelSize: 11; font.family: "Consolas"
+                                                font.bold: rawLineDelegate.isRecStart
+                                                Layout.fillWidth: true
+                                                elide: Text.ElideRight
+                                            }
                                         }
 
-                                        // Separator
-                                        Rectangle {
-                                            width: 1; Layout.fillHeight: true
-                                            Layout.topMargin: 3; Layout.bottomMargin: 3
-                                            color: (colors.border || "#334155") + "60"
-                                        }
+                                        // ── Expandable ICD decode panel ──
+                                        Loader {
+                                            id: rawDecodeLoader
+                                            active: rawLineDelegate.expanded && rawLineDelegate.isRecStart
+                                            width: parent.width
+                                            sourceComponent: Component {
+                                                Rectangle {
+                                                    id: decodePanel
+                                                    width: parent ? parent.width : 0
+                                                    height: decodePanelCol.implicitHeight + 12
+                                                    color: (colors.surface || "#282840") + "C0"
+                                                    radius: 4
+                                                    border.color: (colors.border || "#334155") + "40"
+                                                    border.width: 1
 
-                                        // HK indicator
-                                        Rectangle {
-                                            width: 6; height: 6; radius: 3
-                                            color: rawLineDelegate.isHK && rawLineDelegate.isRecStart
-                                                   ? (colors.accent || "#06b6d4")
-                                                   : "transparent"
-                                            Layout.alignment: Qt.AlignVCenter
-                                        }
+                                                    property var decodeData: null
+                                                    Component.onCompleted: {
+                                                        decodeData = graphManager.decodeRecordAtLine(panel.graphId, rawLineDelegate.index);
+                                                    }
 
-                                        // Line text
-                                        Text {
-                                            text: rawLineDelegate.lineData ? rawLineDelegate.lineData.text : ""
-                                            color: rawLineDelegate.isTarget ? (colors.text || "#e2e8f0")
-                                                 : rawLineDelegate.isRecStart ? (colors.text || "#e2e8f0")
-                                                 : (colors.textSecondary || "#94a3b8")
-                                            font.pixelSize: 11; font.family: "Consolas"
-                                            font.bold: rawLineDelegate.isTarget || rawLineDelegate.isRecStart
-                                            Layout.fillWidth: true
-                                            elide: Text.ElideRight
-                                        }
-                                    }
+                                                    Column {
+                                                        id: decodePanelCol
+                                                        anchors.left: parent.left; anchors.right: parent.right
+                                                        anchors.top: parent.top; anchors.margins: 6
+                                                        spacing: 3
 
-                                    // Target line indicator bar
-                                    Rectangle {
-                                        visible: rawLineDelegate.isTarget
-                                        anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom
-                                        width: 3; radius: 1
-                                        color: colors.accent || "#06b6d4"
+                                                        // Record header
+                                                        RowLayout {
+                                                            width: parent.width; spacing: 8
+                                                            Text {
+                                                                text: decodePanel.decodeData ? ("Record " + decodePanel.decodeData.record_num) : ""
+                                                                color: "#60a5fa"; font.pixelSize: 11; font.bold: true; font.family: "Consolas"
+                                                            }
+                                                            Text {
+                                                                text: decodePanel.decodeData ? decodePanel.decodeData.time_str : ""
+                                                                color: "#4ade80"; font.pixelSize: 11; font.family: "Consolas"
+                                                            }
+                                                            Rectangle {
+                                                                visible: decodePanel.decodeData && decodePanel.decodeData.msg_name
+                                                                width: visible ? decodeMsgName.implicitWidth + 10 : 0; height: 16; radius: 4
+                                                                color: rawLineDelegate.msgBadgeColor() ? rawLineDelegate.msgBadgeColor() + "25" : "#33415540"
+                                                                Text {
+                                                                    id: decodeMsgName; anchors.centerIn: parent
+                                                                    text: decodePanel.decodeData ? decodePanel.decodeData.msg_name : ""
+                                                                    color: rawLineDelegate.msgBadgeColor() || (colors.text || "#e2e8f0")
+                                                                    font.pixelSize: 10; font.bold: true; font.family: "Consolas"
+                                                                }
+                                                            }
+                                                            Text {
+                                                                visible: decodePanel.decodeData && decodePanel.decodeData.cw
+                                                                text: decodePanel.decodeData && decodePanel.decodeData.cw
+                                                                    ? "RT" + decodePanel.decodeData.cw.rt + " SA" + decodePanel.decodeData.cw.sa + " " + decodePanel.decodeData.cw.tr + " WC" + decodePanel.decodeData.cw.wc
+                                                                    : ""
+                                                                color: "#fbbf24"; font.pixelSize: 10; font.family: "Consolas"
+                                                            }
+                                                            // Error/warn indicators
+                                                            Text {
+                                                                visible: decodePanel.decodeData && decodePanel.decodeData.error !== "n/a"
+                                                                text: "ERR: " + (decodePanel.decodeData ? decodePanel.decodeData.error : "")
+                                                                color: "#f87171"; font.pixelSize: 10; font.bold: true; font.family: "Consolas"
+                                                            }
+                                                            Text {
+                                                                visible: decodePanel.decodeData && decodePanel.decodeData.warn !== "n/a"
+                                                                text: "WARN: " + (decodePanel.decodeData ? decodePanel.decodeData.warn : "")
+                                                                color: "#fbbf24"; font.pixelSize: 10; font.bold: true; font.family: "Consolas"
+                                                            }
+                                                            Item { Layout.fillWidth: true }
+                                                        }
+
+                                                        // Data words row
+                                                        Text {
+                                                            visible: decodePanel.decodeData && decodePanel.decodeData.words_hex && decodePanel.decodeData.words_hex.length > 0
+                                                            text: decodePanel.decodeData ? "Data: " + decodePanel.decodeData.words_hex.join(" ") : ""
+                                                            color: "#22d3ee"; font.pixelSize: 10; font.family: "Consolas"
+                                                            width: parent.width; wrapMode: Text.WrapAnywhere
+                                                        }
+
+                                                        // Separator
+                                                        Rectangle {
+                                                            visible: decodePanel.decodeData && decodePanel.decodeData.decoded_fields && decodePanel.decodeData.decoded_fields.length > 0
+                                                            width: parent.width; height: 1
+                                                            color: (colors.border || "#334155") + "40"
+                                                        }
+
+                                                        // Decoded ICD fields
+                                                        Repeater {
+                                                            model: decodePanel.decodeData ? decodePanel.decodeData.decoded_fields : []
+
+                                                            RowLayout {
+                                                                width: decodePanelCol.width; spacing: 8; height: 16
+                                                                required property var modelData
+                                                                required property int index
+
+                                                                Text {
+                                                                    text: modelData.name
+                                                                    color: colors.text || "#e2e8f0"
+                                                                    font.pixelSize: 10; font.family: "Consolas"
+                                                                    Layout.preferredWidth: 200; elide: Text.ElideRight
+                                                                }
+                                                                Text {
+                                                                    text: modelData.value
+                                                                    color: modelData.type === "flag" && modelData.value === "YES" ? "#f87171"
+                                                                         : modelData.type === "flag" ? "#4ade80"
+                                                                         : modelData.type === "enum" ? "#c084fc"
+                                                                         : "#22d3ee"
+                                                                    font.pixelSize: 10; font.family: "Consolas"; font.bold: true
+                                                                    Layout.preferredWidth: 140; elide: Text.ElideRight
+                                                                }
+                                                                Text {
+                                                                    text: modelData.raw_hex
+                                                                    color: (colors.textSecondary || "#94a3b8") + "80"
+                                                                    font.pixelSize: 9; font.family: "Consolas"
+                                                                    Layout.preferredWidth: 50
+                                                                }
+                                                                Text {
+                                                                    text: modelData.type
+                                                                    color: (colors.textSecondary || "#94a3b8") + "60"
+                                                                    font.pixelSize: 9; font.family: "Consolas"
+                                                                }
+                                                                Item { Layout.fillWidth: true }
+                                                            }
+                                                        }
+
+                                                        // Battery module decode (24 cells grid)
+                                                        Column {
+                                                            id: batModulesPanel
+                                                            visible: decodePanel.decodeData && decodePanel.decodeData.bat_modules && decodePanel.decodeData.bat_modules.length > 0
+                                                            width: parent.width
+                                                            spacing: 1
+
+                                                            // ── Title & assembly legend ──
+                                                            Rectangle {
+                                                                width: parent.width; height: 36
+                                                                color: "#0f172a"; radius: 4
+                                                                Column {
+                                                                    anchors.fill: parent; anchors.margins: 4; spacing: 2
+                                                                    Text {
+                                                                        text: "\u26A1 F19 — Get All Cell Info  (FBK 0x13)  ·  24 Modules \u00D7 5 Words"
+                                                                        color: "#facc15"; font.pixelSize: 10; font.family: "Consolas"; font.bold: true
+                                                                    }
+                                                                    Text {
+                                                                        text: "Payload: SA15(31w) + SA16(32w) + SA17(32w) + SA18(32w) = 127 words  \u2192  24 \u00D7 5 + 7 padding"
+                                                                        color: "#64748b"; font.pixelSize: 8; font.family: "Consolas"
+                                                                    }
+                                                                }
+                                                            }
+
+                                                            // ── Formula map for conversion reference ──
+                                                            property var formulaMap: ({
+                                                                "Voltage": "raw / 15",
+                                                                "Current": "(raw \u2212 32760) / 9.1",
+                                                                "Temperature": "(raw \u2212 19500) / 0.65",
+                                                                "SoC": "lo byte / 2.5",
+                                                                "SOHC": "hi byte / 2.5",
+                                                                "SOHR": "hi byte / 2.5"
+                                                            })
+
+                                                            // Header row
+                                                            Row {
+                                                                spacing: 0
+                                                                Rectangle {
+                                                                    width: 42; height: 32; color: "transparent"
+                                                                    Text { anchors.centerIn: parent; text: "Mod"; color: "#94a3b8"; font.pixelSize: 9; font.family: "Consolas"; font.bold: true }
+                                                                }
+                                                                Repeater {
+                                                                    model: decodePanel.decodeData && decodePanel.decodeData.bat_modules && decodePanel.decodeData.bat_modules.length > 0
+                                                                         ? decodePanel.decodeData.bat_modules[0].fields : []
+                                                                    Rectangle {
+                                                                        required property var modelData
+                                                                        width: modelData.name === "Voltage" || modelData.name === "Current" || modelData.name === "Temperature" ? 100 : 68
+                                                                        height: 32; color: "transparent"
+                                                                        Column {
+                                                                            anchors.centerIn: parent; spacing: 1
+                                                                            Text {
+                                                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                                                text: modelData.name + (modelData.unit ? " (" + modelData.unit + ")" : "")
+                                                                                color: "#94a3b8"; font.pixelSize: 9; font.family: "Consolas"; font.bold: true
+                                                                            }
+                                                                            Text {
+                                                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                                                text: batModulesPanel.formulaMap[modelData.name] || ""
+                                                                                color: "#facc1580"; font.pixelSize: 7; font.family: "Consolas"; font.italic: true
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                            Rectangle { width: parent.width; height: 1; color: "#33415560" }
+
+                                                            // Module rows
+                                                            Repeater {
+                                                                model: decodePanel.decodeData ? decodePanel.decodeData.bat_modules : []
+                                                                Row {
+                                                                    id: batModRow
+                                                                    required property var modelData
+                                                                    required property int index
+                                                                    spacing: 0
+                                                                    Rectangle {
+                                                                        width: 42; height: 26
+                                                                        color: batModRow.index % 2 === 0 ? "#1e293b40" : "transparent"
+                                                                        Text {
+                                                                            anchors.centerIn: parent
+                                                                            text: ("0" + batModRow.modelData.module).slice(-2)
+                                                                            color: "#60a5fa"; font.pixelSize: 10; font.family: "Consolas"; font.bold: true
+                                                                        }
+                                                                    }
+                                                                    Repeater {
+                                                                        model: batModRow.modelData.fields
+                                                                        Rectangle {
+                                                                            required property var modelData
+                                                                            required property int index
+                                                                            property bool isWide: modelData.name === "Voltage" || modelData.name === "Current" || modelData.name === "Temperature"
+                                                                            width: isWide ? 100 : 68
+                                                                            height: 26
+                                                                            color: batModRow.index % 2 === 0 ? "#1e293b40" : "transparent"
+                                                                            Column {
+                                                                                anchors.centerIn: parent
+                                                                                Text {
+                                                                                    anchors.horizontalCenter: parent.horizontalCenter
+                                                                                    text: modelData.value
+                                                                                    color: modelData.name === "Temperature" ? "#fb923c"
+                                                                                         : modelData.name === "SoC" ? "#4ade80"
+                                                                                         : modelData.name === "SOHC" || modelData.name === "SOHR" ? "#a78bfa"
+                                                                                         : "#22d3ee"
+                                                                                    font.pixelSize: 10; font.family: "Consolas"
+                                                                                }
+                                                                                Text {
+                                                                                    anchors.horizontalCenter: parent.horizontalCenter
+                                                                                    text: modelData.raw_hex || ""
+                                                                                    color: "#64748b"; font.pixelSize: 8; font.family: "Consolas"
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
 
@@ -3138,6 +3918,647 @@ ApplicationWindow {
                                 }
                             }
                         }
+
+                        // ── TAB 2: Charts (Canvas-based, smooth pan/zoom) ──
+                        Item {
+                            id: chartsView
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            visible: bus1553Container.currentTab === 2
+
+                            property var allColumns: []
+                            property var selectedCols: []
+                            property bool chartReady: false
+                            property bool showGrid: true
+                            property bool showLegend: true
+                            property bool showCrosshair: true
+
+                            // Chart data (loaded once from Python)
+                            property var chartX: []
+                            property var chartSeries: []  // [{y:[], name, unit, color, chartType}]
+
+                            // Viewport (data coords)
+                            property real vxMin: 0
+                            property real vxMax: 1
+                            property real vyMin: 0
+                            property real vyMax: 1
+                            // Full data range (for reset)
+                            property real dxMin: 0
+                            property real dxMax: 1
+                            property real dyMin: 0
+                            property real dyMax: 1
+                            ListModel { id: chartColModel }
+
+                            function loadColumns() {
+                                if (allColumns.length > 0 || panel.graphId === "") return
+                                allColumns = graphManager.get1553Columns(panel.graphId)
+                                rebuildModel()
+                            }
+
+                            function rebuildModel() {
+                                chartColModel.clear()
+                                var lastGroup = ""
+                                for (var i = 0; i < allColumns.length; i++) {
+                                    var c = allColumns[i]
+                                    var grp
+                                    if (c._icd_msg === "hk") {
+                                        grp = (c._field_type === "numeric") ? "hk_num" : "hk_flag"
+                                    } else {
+                                        grp = "bat"
+                                    }
+                                    if (grp !== lastGroup) {
+                                        var lbl = grp === "bat" ? tr("charts_group_bat")
+                                            : grp === "hk_num" ? tr("charts_group_hk_num")
+                                            : tr("charts_group_hk_flag")
+                                        chartColModel.append({
+                                            entryType: "group",
+                                            label: lbl,
+                                            colIndex: -1, colUnit: "", selected: false
+                                        })
+                                        lastGroup = grp
+                                    }
+                                    chartColModel.append({
+                                        entryType: "col",
+                                        label: c.name,
+                                        colIndex: c.index,
+                                        colUnit: c.unit || "",
+                                        selected: selectedCols.indexOf(c.index) >= 0
+                                    })
+                                }
+                            }
+
+                            function selectPreset(preset) {
+                                var cols = []
+                                for (var i = 0; i < allColumns.length; i++) {
+                                    var c = allColumns[i]
+                                    if (preset === "voltages" && c._icd_msg === "bat_module" && c.name.indexOf("Voltage") >= 0)
+                                        cols.push(c.index)
+                                    else if (preset === "currents" && c._icd_msg === "bat_module" && c.name.indexOf("Current") >= 0)
+                                        cols.push(c.index)
+                                    else if (preset === "temperature" && c._icd_msg === "bat_module" && c.name.indexOf("Temperature") >= 0)
+                                        cols.push(c.index)
+                                    else if (preset === "soc" && c._icd_msg === "bat_module" && c.name.indexOf("SoC") >= 0)
+                                        cols.push(c.index)
+                                    else if (preset === "soh" && c._icd_msg === "bat_module" && (c.name.indexOf("SOHC") >= 0 || c.name.indexOf("SOHR") >= 0))
+                                        cols.push(c.index)
+                                    else if (preset === "hk_num" && c._icd_msg === "hk" && c._field_type === "numeric")
+                                        cols.push(c.index)
+                                    else if (preset === "hk_flag" && c._icd_msg === "hk" && (c._field_type === "enum" || c._field_type === "flag"))
+                                        cols.push(c.index)
+                                }
+                                selectedCols = cols
+                                rebuildModel()
+                                doPlot()
+                            }
+
+                            function toggleCol(idx) {
+                                var arr = selectedCols.slice()
+                                var pos = arr.indexOf(idx)
+                                if (pos >= 0) arr.splice(pos, 1)
+                                else arr.push(idx)
+                                selectedCols = arr
+                                for (var i = 0; i < chartColModel.count; i++) {
+                                    if (chartColModel.get(i).colIndex === idx) {
+                                        chartColModel.setProperty(i, "selected", arr.indexOf(idx) >= 0)
+                                        break
+                                    }
+                                }
+                                plotTimer.restart()
+                            }
+
+                            function doPlot() {
+                                if (selectedCols.length === 0) { chartReady = false; return }
+                                var raw = graphManager.get1553ChartData(
+                                    panel.graphId, JSON.stringify(selectedCols), 4000)
+                                if (raw === "{}") { chartReady = false; return }
+                                var d = JSON.parse(raw)
+                                chartX = d.x
+                                chartSeries = d.series
+                                dxMin = d.xmin; dxMax = d.xmax
+                                dyMin = d.ymin; dyMax = d.ymax
+                                vxMin = d.xmin; vxMax = d.xmax
+                                vyMin = d.ymin; vyMax = d.ymax
+                                chartReady = true
+                                // Build legend
+                                chartLegendModel.clear()
+                                for (var i = 0; i < d.series.length; i++) {
+                                    chartLegendModel.append({
+                                        sName: d.series[i].name,
+                                        sColor: d.series[i].color,
+                                        sUnit: d.series[i].unit || ""
+                                    })
+                                }
+                                chartCanvas.requestPaint()
+                            }
+
+                            function resetView() {
+                                vxMin = dxMin; vxMax = dxMax
+                                vyMin = dyMin; vyMax = dyMax
+                                chartCanvas.requestPaint()
+                            }
+
+                            function clearSelection() {
+                                selectedCols = []
+                                rebuildModel()
+                                chartReady = false
+                            }
+
+                            Timer { id: plotTimer; interval: 300; onTriggered: chartsView.doPlot() }
+                            ListModel { id: chartLegendModel }
+
+                            onVisibleChanged: { if (visible) loadColumns() }
+
+                            RowLayout {
+                                anchors.fill: parent
+                                spacing: 0
+
+                                // ── Left: Column Selector ──
+                                Rectangle {
+                                    Layout.preferredWidth: 250
+                                    Layout.fillHeight: true
+                                    color: (colors.surface || "#282840") + "60"
+                                    radius: 6
+
+                                    ColumnLayout {
+                                        anchors.fill: parent
+                                        anchors.margins: 8
+                                        spacing: 6
+
+                                        RowLayout {
+                                            Layout.fillWidth: true; spacing: 6
+                                            Image {
+                                                source: iconSource("fa5s.list", colors.accent || "#06b6d4", 12)
+                                                sourceSize: Qt.size(12, 12); smooth: true
+                                            }
+                                            Text {
+                                                text: tr("charts_select_columns")
+                                                color: colors.text || "#e2e8f0"
+                                                font.pixelSize: 13; font.bold: true
+                                                Layout.fillWidth: true
+                                            }
+                                            Text {
+                                                text: chartsView.selectedCols.length + " sel."
+                                                color: colors.accent || "#06b6d4"
+                                                font.pixelSize: 10; font.family: "Consolas"
+                                            }
+                                        }
+
+                                        Flow {
+                                            Layout.fillWidth: true; spacing: 4
+                                            Repeater {
+                                                model: [
+                                                    { label: "Voltajes", preset: "voltages", icon: "fa5s.bolt" },
+                                                    { label: "Corrientes", preset: "currents", icon: "fa5s.plug" },
+                                                    { label: "Temperatura", preset: "temperature", icon: "fa5s.thermometer-half" },
+                                                    { label: "SoC", preset: "soc", icon: "fa5s.battery-three-quarters" },
+                                                    { label: "SoH", preset: "soh", icon: "fa5s.heartbeat" },
+                                                    { label: "HK Num.", preset: "hk_num", icon: "fa5s.satellite-dish" },
+                                                    { label: "HK Estado", preset: "hk_flag", icon: "fa5s.flag" }
+                                                ]
+                                                Rectangle {
+                                                    required property var modelData
+                                                    width: pChipLbl.implicitWidth + 30; height: 24; radius: 12
+                                                    color: pChipMa.containsMouse ? (colors.accent || "#06b6d4") + "40" : (colors.accent || "#06b6d4") + "18"
+                                                    border.color: (colors.accent || "#06b6d4") + "60"; border.width: 1
+                                                    Row {
+                                                        anchors.centerIn: parent; spacing: 4
+                                                        Image {
+                                                            source: iconSource(modelData.icon, colors.accent || "#06b6d4", 10)
+                                                            sourceSize: Qt.size(10, 10); smooth: true
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                        }
+                                                        Text {
+                                                            id: pChipLbl; text: modelData.label
+                                                            color: colors.accent || "#06b6d4"; font.pixelSize: 10
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                        }
+                                                    }
+                                                    MouseArea { id: pChipMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: chartsView.selectPreset(modelData.preset) }
+                                                }
+                                            }
+                                            Rectangle {
+                                                visible: chartsView.selectedCols.length > 0
+                                                width: clearChipLbl.implicitWidth + 20; height: 24; radius: 12
+                                                color: clearChipMa.containsMouse ? "#ef444430" : "transparent"
+                                                border.color: "#ef444460"; border.width: 1
+                                                Text { id: clearChipLbl; anchors.centerIn: parent; text: tr("charts_clear"); color: "#ef4444"; font.pixelSize: 10 }
+                                                MouseArea { id: clearChipMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: chartsView.clearSelection() }
+                                            }
+                                        }
+
+                                        Rectangle { Layout.fillWidth: true; height: 1; color: (colors.border || "#334155") + "40" }
+
+                                        ListView {
+                                            Layout.fillWidth: true; Layout.fillHeight: true; clip: true
+                                            model: chartColModel; spacing: 1
+                                            delegate: Item {
+                                                id: colDel
+                                                required property int index
+                                                required property string entryType
+                                                required property string label
+                                                required property int colIndex
+                                                required property string colUnit
+                                                required property bool selected
+                                                width: ListView.view ? ListView.view.width : 0
+                                                height: colDel.entryType === "group" ? 26 : 22
+                                                Rectangle {
+                                                    visible: colDel.entryType === "group"
+                                                    anchors.fill: parent; radius: 4
+                                                    color: (colors.accent || "#06b6d4") + "12"
+                                                    Text { anchors.verticalCenter: parent.verticalCenter; x: 8; text: colDel.label; color: colors.accent || "#06b6d4"; font.pixelSize: 11; font.bold: true }
+                                                }
+                                                Rectangle {
+                                                    visible: colDel.entryType === "col"
+                                                    anchors.fill: parent; radius: 3
+                                                    color: colItemMa.containsMouse ? (colors.hover || "#334155") : "transparent"
+                                                    RowLayout {
+                                                        anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 6; spacing: 6
+                                                        Rectangle {
+                                                            width: 14; height: 14; radius: 3
+                                                            color: colDel.selected ? (colors.accent || "#06b6d4") : "transparent"
+                                                            border.color: colDel.selected ? (colors.accent || "#06b6d4") : (colors.textSecondary || "#94a3b8") + "60"
+                                                            border.width: 1
+                                                            Text { anchors.centerIn: parent; text: "\u2713"; visible: colDel.selected; color: "#fff"; font.pixelSize: 9; font.bold: true }
+                                                        }
+                                                        Text { text: colDel.label; color: colors.text || "#e2e8f0"; font.pixelSize: 10; elide: Text.ElideMiddle; Layout.fillWidth: true }
+                                                        Text { visible: colDel.colUnit !== ""; text: colDel.colUnit; color: (colors.textSecondary || "#94a3b8") + "60"; font.pixelSize: 9 }
+                                                    }
+                                                    MouseArea { id: colItemMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: chartsView.toggleCol(colDel.colIndex) }
+                                                }
+                                            }
+                                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; contentItem: Rectangle { implicitWidth: 3; radius: 1.5; color: colors.textSecondary || "#94a3b8"; opacity: 0.3 } }
+                                        }
+                                    }
+                                }
+
+                                Rectangle { width: 1; Layout.fillHeight: true; color: (colors.border || "#334155") + "60" }
+
+                                // ── Right: Canvas Chart Area ──
+                                Item {
+                                    id: chartArea
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+
+                                    // Plot margins (pixels)
+                                    property real mLeft: 70
+                                    property real mRight: 16
+                                    property real mTop: 16
+                                    property real mBottom: 36
+                                    property real plotW: width - mLeft - mRight
+                                    property real plotH: height - mTop - mBottom
+
+                                    // Empty state
+                                    Column {
+                                        visible: !chartsView.chartReady
+                                        anchors.centerIn: parent; spacing: 12
+                                        Image {
+                                            source: iconSource("fa5s.chart-line", (colors.textSecondary || "#94a3b8") + "30", 48)
+                                            sourceSize: Qt.size(48, 48); smooth: true
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                        }
+                                        Text {
+                                            text: tr("charts_no_selection")
+                                            color: (colors.textSecondary || "#94a3b8") + "80"
+                                            font.pixelSize: 14
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                        }
+                                    }
+
+                                    // ── Canvas ──
+                                    Canvas {
+                                        id: chartCanvas
+                                        anchors.fill: parent
+                                        visible: chartsView.chartReady
+                                        renderStrategy: Canvas.Threaded
+
+                                        onWidthChanged: requestPaint()
+                                        onHeightChanged: requestPaint()
+
+                                        onPaint: {
+                                            var ctx = getContext("2d")
+                                            var w = width, h = height
+                                            ctx.clearRect(0, 0, w, h)
+                                            if (!chartsView.chartReady) return
+
+                                            var xArr = chartsView.chartX
+                                            var series = chartsView.chartSeries
+                                            var n = xArr.length
+                                            if (n < 2) return
+
+                                            var ml = chartArea.mLeft, mt = chartArea.mTop
+                                            var pw = chartArea.plotW, ph = chartArea.plotH
+                                            var vxMin = chartsView.vxMin, vxMax = chartsView.vxMax
+                                            var vyMin = chartsView.vyMin, vyMax = chartsView.vyMax
+                                            var xRange = vxMax - vxMin || 1
+                                            var yRange = vyMax - vyMin || 1
+
+                                            // ── Background ──
+                                            ctx.fillStyle = colors.graphBg || "#0f172a"
+                                            ctx.fillRect(ml, mt, pw, ph)
+
+                                            // ── Grid lines ──
+                                            var showGrid = chartsView.showGrid
+                                            var gridColor = colors.graphGrid || "#1e293b"
+                                            ctx.lineWidth = 1
+
+                                            // Y axis labels (+ grid if enabled)
+                                            var yStep = _niceStep(yRange, 5)
+                                            var yStart = Math.ceil(vyMin / yStep) * yStep
+                                            ctx.font = "10px Consolas"
+                                            ctx.fillStyle = (colors.textSecondary || "#94a3b8") + "b0"
+                                            ctx.textAlign = "right"
+                                            ctx.textBaseline = "middle"
+                                            for (var yy = yStart; yy <= vyMax; yy += yStep) {
+                                                var py = mt + ph - ((yy - vyMin) / yRange) * ph
+                                                if (showGrid) {
+                                                    ctx.strokeStyle = gridColor
+                                                    ctx.beginPath(); ctx.moveTo(ml, py); ctx.lineTo(ml + pw, py); ctx.stroke()
+                                                }
+                                                ctx.fillText(_fmtAxis(yy), ml - 6, py)
+                                            }
+
+                                            // X axis labels (+ grid if enabled)
+                                            var xStep = _niceStep(xRange, 6)
+                                            var xStart = Math.ceil(vxMin / xStep) * xStep
+                                            ctx.textAlign = "center"
+                                            ctx.textBaseline = "top"
+                                            for (var xx = xStart; xx <= vxMax; xx += xStep) {
+                                                var px = ml + ((xx - vxMin) / xRange) * pw
+                                                if (showGrid) {
+                                                    ctx.strokeStyle = gridColor
+                                                    ctx.beginPath(); ctx.moveTo(px, mt); ctx.lineTo(px, mt + ph); ctx.stroke()
+                                                }
+                                                ctx.fillText(_fmtAxis(xx) + "s", px, mt + ph + 4)
+                                            }
+
+                                            // ── Plot border ──
+                                            ctx.strokeStyle = (colors.border || "#334155") + "80"
+                                            ctx.lineWidth = 1
+                                            ctx.strokeRect(ml, mt, pw, ph)
+
+                                            // ── Data series ──
+                                            ctx.save()
+                                            ctx.beginPath()
+                                            ctx.rect(ml, mt, pw, ph)
+                                            ctx.clip()
+
+                                            for (var si = 0; si < series.length; si++) {
+                                                var s = series[si]
+                                                var yArr = s.y
+                                                var isStep = (s.chartType === "step")
+                                                ctx.strokeStyle = s.color
+                                                ctx.lineWidth = series.length > 8 ? 1.0 : 1.5
+                                                ctx.beginPath()
+                                                var started = false
+                                                var prevSx = 0, prevSy = 0
+                                                for (var j = 0; j < n && j < yArr.length; j++) {
+                                                    var xv = xArr[j], yv = yArr[j]
+                                                    if (xv < vxMin || xv > vxMax) continue
+                                                    var sx = ml + ((xv - vxMin) / xRange) * pw
+                                                    var sy = mt + ph - ((yv - vyMin) / yRange) * ph
+                                                    if (!started) {
+                                                        ctx.moveTo(sx, sy); started = true
+                                                    } else if (isStep) {
+                                                        ctx.lineTo(sx, prevSy)
+                                                        ctx.lineTo(sx, sy)
+                                                    } else {
+                                                        ctx.lineTo(sx, sy)
+                                                    }
+                                                    prevSx = sx; prevSy = sy
+                                                }
+                                                ctx.stroke()
+                                            }
+                                            ctx.restore()
+                                        }
+
+                                        // Helper: compute "nice" step size
+                                        function _niceStep(range, targetLines) {
+                                            var rough = range / targetLines
+                                            var mag = Math.pow(10, Math.floor(Math.log10(rough)))
+                                            var frac = rough / mag
+                                            if (frac <= 1.5) return mag
+                                            if (frac <= 3.5) return 2 * mag
+                                            if (frac <= 7.5) return 5 * mag
+                                            return 10 * mag
+                                        }
+
+                                        function _fmtAxis(v) {
+                                            var a = Math.abs(v)
+                                            if (a === 0) return "0"
+                                            if (a >= 10000) return v.toFixed(0)
+                                            if (a >= 100) return v.toFixed(1)
+                                            if (a >= 1) return v.toFixed(2)
+                                            return v.toPrecision(3)
+                                        }
+                                    }
+
+                                    // ── Mouse: Pan / Zoom / Crosshair ──
+                                    MouseArea {
+                                        id: chartMa
+                                        anchors.fill: parent
+                                        visible: chartsView.chartReady
+                                        hoverEnabled: true
+                                        acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
+
+                                        property bool panning: false
+                                        property real plX: 0
+                                        property real plY: 0
+                                        property bool showCross: false
+                                        property real crossX: 0
+                                        property real crossY: 0
+                                        property string crossLabel: ""
+
+                                        onDoubleClicked: chartsView.resetView()
+
+                                        onPressed: function(mouse) {
+                                            if (mouse.button === Qt.RightButton) {
+                                                chartContextMenu.popup()
+                                                mouse.accepted = true
+                                                return
+                                            }
+                                            if (mouse.button === Qt.LeftButton || mouse.button === Qt.MiddleButton) {
+                                                panning = true; plX = mouse.x; plY = mouse.y
+                                                cursorShape = Qt.ClosedHandCursor
+                                            }
+                                        }
+                                        onReleased: function(mouse) {
+                                            if (panning) { panning = false; cursorShape = Qt.CrossCursor }
+                                        }
+
+                                        onWheel: function(wheel) {
+                                            var factor = wheel.angleDelta.y > 0 ? 0.8 : 1.25
+                                            var ml = chartArea.mLeft, mt = chartArea.mTop
+                                            var pw = chartArea.plotW, ph = chartArea.plotH
+                                            // Mouse position in plot fraction
+                                            var fx = Math.max(0, Math.min(1, (mouseX - ml) / pw))
+                                            var fy = Math.max(0, Math.min(1, (mouseY - mt) / ph))
+                                            var xR = chartsView.vxMax - chartsView.vxMin
+                                            var yR = chartsView.vyMax - chartsView.vyMin
+                                            var cx = chartsView.vxMin + fx * xR
+                                            var cy = chartsView.vyMax - fy * yR
+                                            chartsView.vxMin = cx - fx * xR * factor
+                                            chartsView.vxMax = cx + (1 - fx) * xR * factor
+                                            chartsView.vyMin = cy - (1 - fy) * yR * factor
+                                            chartsView.vyMax = cy + fy * yR * factor
+                                            chartCanvas.requestPaint()
+                                        }
+
+                                        onPositionChanged: function(mouse) {
+                                            if (panning) {
+                                                var dx = mouse.x - plX; var dy = mouse.y - plY
+                                                plX = mouse.x; plY = mouse.y
+                                                var pw = chartArea.plotW, ph = chartArea.plotH
+                                                if (pw <= 0 || ph <= 0) return
+                                                var xR = chartsView.vxMax - chartsView.vxMin
+                                                var yR = chartsView.vyMax - chartsView.vyMin
+                                                chartsView.vxMin -= (dx / pw) * xR
+                                                chartsView.vxMax -= (dx / pw) * xR
+                                                chartsView.vyMin += (dy / ph) * yR
+                                                chartsView.vyMax += (dy / ph) * yR
+                                                chartCanvas.requestPaint()
+                                                showCross = false
+                                                return
+                                            }
+                                            // Crosshair
+                                            var mx = mouse.x, my = mouse.y
+                                            var ml2 = chartArea.mLeft, mt2 = chartArea.mTop
+                                            var pw2 = chartArea.plotW, ph2 = chartArea.plotH
+                                            if (mx >= ml2 && mx <= ml2 + pw2 && my >= mt2 && my <= mt2 + ph2) {
+                                                showCross = true
+                                                crossX = mx; crossY = my
+                                                var dataX = chartsView.vxMin + ((mx - ml2) / pw2) * (chartsView.vxMax - chartsView.vxMin)
+                                                var dataY = chartsView.vyMax - ((my - mt2) / ph2) * (chartsView.vyMax - chartsView.vyMin)
+                                                crossLabel = chartCanvas._fmtAxis(dataX) + "s, " + chartCanvas._fmtAxis(dataY)
+                                            } else {
+                                                showCross = false
+                                            }
+                                        }
+
+                                        onExited: { showCross = false }
+                                    }
+
+                                    // Crosshair visuals
+                                    Rectangle {
+                                        visible: chartsView.showCrosshair && chartMa.showCross
+                                        x: chartMa.crossX; y: chartArea.mTop
+                                        width: 1; height: chartArea.plotH
+                                        color: (colors.danger || "#ef4444") + "80"
+                                    }
+                                    Rectangle {
+                                        visible: chartsView.showCrosshair && chartMa.showCross
+                                        x: chartArea.mLeft; y: chartMa.crossY
+                                        width: chartArea.plotW; height: 1
+                                        color: (colors.danger || "#ef4444") + "80"
+                                    }
+                                    Rectangle {
+                                        visible: chartsView.showCrosshair && chartMa.showCross
+                                        x: Math.min(chartMa.crossX + 10, chartArea.width - crossTip.implicitWidth - 20)
+                                        y: Math.max(chartArea.mTop, chartMa.crossY - 22)
+                                        width: crossTip.implicitWidth + 12; height: 18; radius: 4
+                                        color: Qt.rgba(0, 0, 0, 0.8)
+                                        border.color: colors.accent || "#06b6d4"
+                                        Text {
+                                            id: crossTip; anchors.centerIn: parent
+                                            text: chartMa.crossLabel
+                                            color: colors.accent || "#06b6d4"
+                                            font.pixelSize: 10; font.family: "Consolas"
+                                        }
+                                    }
+
+                                    // ── Legend (top-right overlay) ──
+                                    Rectangle {
+                                        visible: chartsView.chartReady && chartsView.showLegend && chartLegendModel.count > 0 && chartLegendModel.count <= 30
+                                        anchors.right: parent.right; anchors.top: parent.top
+                                        anchors.rightMargin: 24; anchors.topMargin: 24
+                                        width: legendCol.implicitWidth + 16
+                                        height: Math.min(legendCol.implicitHeight + 12, chartArea.plotH * 0.6)
+                                        radius: 6; color: Qt.rgba(0, 0, 0, 0.6)
+                                        border.color: (colors.border || "#334155") + "40"
+                                        clip: true
+
+                                        Column {
+                                            id: legendCol; x: 8; y: 6; spacing: 2
+                                            Repeater {
+                                                model: chartLegendModel
+                                                Row {
+                                                    spacing: 6
+                                                    required property var model
+                                                    Rectangle { width: 12; height: 3; radius: 1; color: model.sColor; anchors.verticalCenter: parent.verticalCenter }
+                                                    Text {
+                                                        text: model.sName + (model.sUnit ? " (" + model.sUnit + ")" : "")
+                                                        color: colors.text || "#e2e8f0"
+                                                        font.pixelSize: 9; font.family: "Consolas"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // ── Context Menu (right-click) ──
+                                    Menu {
+                                        id: chartContextMenu
+                                        width: 220
+
+                                        // ── View ──
+                                        MenuItem {
+                                            text: tr("ctx_view_all")
+                                            icon.source: iconSource("fa5s.expand", colors.text || "#e2e8f0", 14)
+                                            onTriggered: chartsView.resetView()
+                                        }
+                                        MenuItem {
+                                            text: tr("ctx_auto_y")
+                                            icon.source: iconSource("fa5s.arrows-alt-v", colors.text || "#e2e8f0", 14)
+                                            onTriggered: {
+                                                chartsView.vyMin = chartsView.dyMin
+                                                chartsView.vyMax = chartsView.dyMax
+                                                chartCanvas.requestPaint()
+                                            }
+                                        }
+
+                                        MenuSeparator {}
+
+                                        // ── Display toggles ──
+                                        MenuItem {
+                                            text: chartsView.showGrid ? tr("ctx_hide_grid") : tr("ctx_show_grid")
+                                            icon.source: iconSource("fa5s.th", colors.text || "#e2e8f0", 14)
+                                            onTriggered: { chartsView.showGrid = !chartsView.showGrid; chartCanvas.requestPaint() }
+                                        }
+                                        MenuItem {
+                                            text: chartsView.showLegend ? tr("ctx_hide_legend") : tr("ctx_show_legend")
+                                            icon.source: iconSource("fa5s.list-alt", colors.text || "#e2e8f0", 14)
+                                            onTriggered: chartsView.showLegend = !chartsView.showLegend
+                                        }
+                                        MenuItem {
+                                            text: chartsView.showCrosshair ? tr("ctx_hide_crosshair") : tr("ctx_show_crosshair")
+                                            icon.source: iconSource("fa5s.crosshairs", colors.text || "#e2e8f0", 14)
+                                            onTriggered: chartsView.showCrosshair = !chartsView.showCrosshair
+                                        }
+
+                                        MenuSeparator {}
+
+                                        // ── Export ──
+                                        MenuItem {
+                                            text: tr("ctx_export_png")
+                                            icon.source: iconSource("fa5s.image", colors.text || "#e2e8f0", 14)
+                                            onTriggered: {
+                                                chartCanvas.grabToImage(function(result) {
+                                                    chartContextMenu._grabResult = result
+                                                    chart1553PngDialog.open()
+                                                })
+                                            }
+                                        }
+                                        MenuItem {
+                                            text: tr("ctx_export_csv")
+                                            icon.source: iconSource("fa5s.file-csv", colors.text || "#e2e8f0", 14)
+                                            onTriggered: chart1553CsvDialog.open()
+                                        }
+
+                                        property var _grabResult: null
+                                    }
+                                }
+                            }
+                        }
+
                     }
                 }
             }
@@ -3681,6 +5102,11 @@ ApplicationWindow {
         property bool dirty: false
         property bool isNewNote: false
         property string viewMode: "preview"  // "edit", "preview", "split"
+        property string fileType: "md"       // "md", "pdf", "excel", "image"
+        property int pdfPageCount: 0
+        property int pdfCurrentPage: 0
+        property string pdfPageSource: ""
+        property string imageSource: ""
 
         function refreshNotes() {
             notesList = notesManager.listNotes()
@@ -3701,13 +5127,35 @@ ApplicationWindow {
             currentNoteIndex = idx
             var note = notesList[idx]
             currentFilename = note.filename
-            currentContent = notesManager.readNote(note.filename)
-            noteEditArea.text = currentContent
+            fileType = note.fileType || "md"
             dirty = false
             isNewNote = forceNew === true
-            // Existing notes open in preview, new notes in split
-            viewMode = isNewNote ? "split" : "preview"
-            updatePreview()
+
+            if (fileType === "md") {
+                currentContent = notesManager.readNote(note.filename)
+                noteEditArea.text = currentContent
+                viewMode = isNewNote ? "split" : "preview"
+                updatePreview()
+            } else if (fileType === "pdf") {
+                pdfPageCount = notesManager.getPdfPageCount(note.filename)
+                pdfCurrentPage = 0
+                viewMode = "preview"
+                pdfPageSource = pdfPageCount > 0 ? notesManager.renderPdfPage(note.filename, 0) : ""
+            } else if (fileType === "excel") {
+                var html = notesManager.renderExcel(note.filename)
+                notePreview.text = notePreview.cssPrefix + html
+                viewMode = "preview"
+            } else if (fileType === "image") {
+                imageSource = notesManager.getFilePath(note.filename)
+                viewMode = "preview"
+            }
+        }
+
+        function loadPdfPage(page) {
+            if (page >= 0 && page < pdfPageCount) {
+                pdfCurrentPage = page
+                pdfPageSource = notesManager.renderPdfPage(currentFilename, page)
+            }
         }
 
         function saveCurrentNote() {
@@ -3767,9 +5215,10 @@ ApplicationWindow {
                         Layout.fillWidth: true
                     }
 
-                    // View mode buttons
+                    // View mode buttons (only for markdown)
                     Row {
                         spacing: 4
+                        visible: notesDrawer.fileType === "md"
 
                         Repeater {
                             model: [
@@ -3817,8 +5266,36 @@ ApplicationWindow {
                         }
                     }
 
+                    // File type badge (for non-md)
+                    Rectangle {
+                        visible: notesDrawer.fileType !== "md" && notesDrawer.currentFilename !== ""
+                        width: ftBadgeLabel.implicitWidth + 16; height: 24; radius: 6
+                        color: {
+                            switch(notesDrawer.fileType) {
+                                case "pdf": return "#ef444425"
+                                case "excel": return "#10b98125"
+                                case "image": return "#8b5cf625"
+                                default: return "transparent"
+                            }
+                        }
+                        Text {
+                            id: ftBadgeLabel; anchors.centerIn: parent
+                            text: notesDrawer.fileType.toUpperCase()
+                            color: {
+                                switch(notesDrawer.fileType) {
+                                    case "pdf": return "#ef4444"
+                                    case "excel": return "#10b981"
+                                    case "image": return "#8b5cf6"
+                                    default: return colors.textSecondary || "#94a3b8"
+                                }
+                            }
+                            font.pixelSize: 10; font.bold: true; font.family: "Consolas"
+                        }
+                    }
+
                     // Save button
                     Rectangle {
+                        visible: notesDrawer.fileType === "md"
                         width: saveNoteLabel.implicitWidth + 24; height: 28; radius: 6
                         color: notesDrawer.dirty ? (colors.accent || "#06b6d4") : (colors.textSecondary || "#94a3b8") + "30"
                         opacity: notesDrawer.dirty ? 1.0 : 0.5
@@ -3946,7 +5423,16 @@ ApplicationWindow {
                                     spacing: 4
 
                                     Image {
-                                        source: iconSource("fa5s.file-alt",
+                                        property string noteIco: {
+                                            var ft = noteTab.modelData.fileType || "md"
+                                            switch(ft) {
+                                                case "pdf": return "fa5s.file-pdf"
+                                                case "excel": return "fa5s.file-excel"
+                                                case "image": return "fa5s.file-image"
+                                                default: return "fa5s.file-alt"
+                                            }
+                                        }
+                                        source: iconSource(noteIco,
                                                            index === notesDrawer.currentNoteIndex ? (colors.accent || "#06b6d4") : (colors.textSecondary || "#94a3b8"), 11)
                                         sourceSize: Qt.size(11, 11); smooth: true
                                     }
@@ -4097,12 +5583,14 @@ ApplicationWindow {
                             visible: notesDrawer.viewMode !== "edit"
                             color: (colors.background || "#1e1e2e") + "80"
 
+                            // ── Markdown / Excel preview (RichText) ──
                             Flickable {
                                 id: previewFlickable
                                 anchors.fill: parent
                                 anchors.margins: 16
                                 contentHeight: notePreview.implicitHeight
                                 clip: true
+                                visible: notesDrawer.fileType === "md" || notesDrawer.fileType === "excel"
                                 boundsBehavior: Flickable.StopAtBounds
                                 flickableDirection: Flickable.VerticalFlick
 
@@ -4137,6 +5625,154 @@ ApplicationWindow {
                                     </style>"
 
                                     text: cssPrefix
+                                }
+                            }
+
+                            // ── PDF preview ──
+                            Item {
+                                anchors.fill: parent
+                                visible: notesDrawer.fileType === "pdf"
+
+                                // Page navigation bar
+                                Rectangle {
+                                    id: pdfNavBar
+                                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                    height: 40; radius: 4
+                                    color: colors.surface || "#282840"
+
+                                    RowLayout {
+                                        anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12
+                                        spacing: 8
+
+                                        Image {
+                                            source: iconSource("fa5s.file-pdf", "#ef4444", 15)
+                                            sourceSize: Qt.size(15, 15); smooth: true
+                                        }
+                                        Text {
+                                            text: "PDF"
+                                            color: colors.text || "#e2e8f0"
+                                            font.pixelSize: 13; font.bold: true
+                                        }
+
+                                        Item { Layout.fillWidth: true }
+
+                                        // First page
+                                        Rectangle {
+                                            width: 28; height: 28; radius: 6
+                                            color: pdfFirstMA.containsMouse ? (colors.hover || "#334155") : "transparent"
+                                            Image {
+                                                anchors.centerIn: parent
+                                                source: iconSource("fa5s.step-backward", notesDrawer.pdfCurrentPage > 0 ? (colors.text || "#e2e8f0") : (colors.textSecondary || "#94a3b8"), 10)
+                                                sourceSize: Qt.size(10, 10); smooth: true
+                                            }
+                                            MouseArea {
+                                                id: pdfFirstMA; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                onClicked: notesDrawer.loadPdfPage(0)
+                                            }
+                                        }
+                                        // Prev page
+                                        Rectangle {
+                                            width: 28; height: 28; radius: 6
+                                            color: pdfPrevMA.containsMouse ? (colors.hover || "#334155") : "transparent"
+                                            Image {
+                                                anchors.centerIn: parent
+                                                source: iconSource("fa5s.chevron-left", notesDrawer.pdfCurrentPage > 0 ? (colors.text || "#e2e8f0") : (colors.textSecondary || "#94a3b8"), 12)
+                                                sourceSize: Qt.size(12, 12); smooth: true
+                                            }
+                                            MouseArea {
+                                                id: pdfPrevMA; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                onClicked: notesDrawer.loadPdfPage(notesDrawer.pdfCurrentPage - 1)
+                                            }
+                                        }
+
+                                        Text {
+                                            text: (notesDrawer.pdfCurrentPage + 1) + " / " + notesDrawer.pdfPageCount
+                                            color: colors.textSecondary || "#94a3b8"
+                                            font.pixelSize: 12; font.family: "Consolas"
+                                        }
+
+                                        // Next page
+                                        Rectangle {
+                                            width: 28; height: 28; radius: 6
+                                            color: pdfNextMA.containsMouse ? (colors.hover || "#334155") : "transparent"
+                                            Image {
+                                                anchors.centerIn: parent
+                                                source: iconSource("fa5s.chevron-right", notesDrawer.pdfCurrentPage < notesDrawer.pdfPageCount - 1 ? (colors.text || "#e2e8f0") : (colors.textSecondary || "#94a3b8"), 12)
+                                                sourceSize: Qt.size(12, 12); smooth: true
+                                            }
+                                            MouseArea {
+                                                id: pdfNextMA; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                onClicked: notesDrawer.loadPdfPage(notesDrawer.pdfCurrentPage + 1)
+                                            }
+                                        }
+                                        // Last page
+                                        Rectangle {
+                                            width: 28; height: 28; radius: 6
+                                            color: pdfLastMA.containsMouse ? (colors.hover || "#334155") : "transparent"
+                                            Image {
+                                                anchors.centerIn: parent
+                                                source: iconSource("fa5s.step-forward", notesDrawer.pdfCurrentPage < notesDrawer.pdfPageCount - 1 ? (colors.text || "#e2e8f0") : (colors.textSecondary || "#94a3b8"), 10)
+                                                sourceSize: Qt.size(10, 10); smooth: true
+                                            }
+                                            MouseArea {
+                                                id: pdfLastMA; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                onClicked: notesDrawer.loadPdfPage(notesDrawer.pdfPageCount - 1)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // PDF page image
+                                Flickable {
+                                    anchors.left: parent.left; anchors.right: parent.right
+                                    anchors.top: pdfNavBar.bottom; anchors.topMargin: 4
+                                    anchors.bottom: parent.bottom
+                                    contentWidth: pdfPageImg.width
+                                    contentHeight: pdfPageImg.height
+                                    clip: true
+                                    boundsBehavior: Flickable.StopAtBounds
+
+                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
+                                    ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded; height: 6 }
+
+                                    Image {
+                                        id: pdfPageImg
+                                        source: notesDrawer.pdfPageSource
+                                        fillMode: Image.PreserveAspectFit
+                                        width: parent.parent.width
+                                        cache: false
+                                    }
+                                }
+
+                                // Empty PDF message
+                                Text {
+                                    anchors.centerIn: parent
+                                    visible: notesDrawer.pdfPageCount === 0
+                                    text: "No se pudo abrir el PDF"
+                                    color: colors.textSecondary || "#94a3b8"
+                                    font.pixelSize: 14; font.italic: true
+                                }
+                            }
+
+                            // ── Image preview ──
+                            Flickable {
+                                anchors.fill: parent
+                                anchors.margins: 8
+                                clip: true
+                                visible: notesDrawer.fileType === "image"
+                                contentWidth: Math.max(noteImage.implicitWidth, width)
+                                contentHeight: noteImage.implicitHeight
+                                boundsBehavior: Flickable.StopAtBounds
+
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: 6 }
+                                ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded; height: 6 }
+
+                                Image {
+                                    id: noteImage
+                                    source: notesDrawer.imageSource
+                                    fillMode: Image.PreserveAspectFit
+                                    width: parent.width
+                                    cache: false
                                 }
                             }
                         }
@@ -4601,7 +6237,7 @@ ApplicationWindow {
     FileDialog {
         id: fileDialog
         title: tr("select_log")
-        nameFilters: ["Log files (*.log *.csv *.txt)", "All files (*)"]
+        nameFilters: ["Log files (*.log *.csv *.txt *.RAW *.raw)", "All files (*)"]
         currentFolder: graphManager ? ("file:///" + graphManager.logsDirectory()) : ""
         onAccepted: {
             var path = selectedFile.toString()
@@ -4873,6 +6509,58 @@ ApplicationWindow {
     // ═══════════════════════════════════════════
     //  STATISTICS DIALOG
     // ═══════════════════════════════════════════
+
+    // ── 1553 Chart Export: PNG ──
+    FileDialog {
+        id: chart1553PngDialog
+        title: tr("ctx_export_png")
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["PNG images (*.png)"]
+        currentFolder: graphManager ? ("file:///" + graphManager.logsDirectory()) : ""
+        onAccepted: {
+            var path = selectedFile.toString()
+            if (Qt.platform.os === "windows") path = path.replace("file:///", "")
+            else path = path.replace("file://", "")
+            path = decodeURIComponent(path)
+            if (!path.toLowerCase().endsWith(".png")) path += ".png"
+            var grab = chartContextMenu._grabResult
+            if (grab) {
+                grab.saveToFile(path)
+                chartContextMenu._grabResult = null
+                toastText.text = tr("saved_ok")
+                toastPopup.open()
+            }
+        }
+        onRejected: chartContextMenu._grabResult = null
+    }
+
+    // ── 1553 Chart Export: CSV ──
+    FileDialog {
+        id: chart1553CsvDialog
+        title: tr("ctx_export_csv")
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["CSV files (*.csv)"]
+        currentFolder: graphManager ? ("file:///" + graphManager.logsDirectory()) : ""
+        onAccepted: {
+            var path = selectedFile.toString()
+            if (Qt.platform.os === "windows") path = path.replace("file:///", "")
+            else path = path.replace("file://", "")
+            path = decodeURIComponent(path)
+            if (!path.toLowerCase().endsWith(".csv")) path += ".csv"
+            if (graphManager && chartsView.selectedCols.length > 0) {
+                var err = graphManager.export1553ChartCsv(
+                    panel.graphId,
+                    JSON.stringify(chartsView.selectedCols),
+                    path
+                )
+                if (err === "") {
+                    toastText.text = tr("saved_ok")
+                    toastPopup.open()
+                }
+            }
+        }
+    }
+
     Dialog {
         id: statsDialog
         title: tr("stats_title")

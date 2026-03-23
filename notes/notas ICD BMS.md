@@ -275,3 +275,256 @@ El mapa de bits de la herramienta muestra:
 - **Leyenda inferior**: identifica cada color con su campo correspondiente.
 
 Este mapa permite visualizar de un vistazo que parte de la trama 1553 corresponde a cada parametro, facilitando la depuracion y el analisis de los datos en tiempo real.
+
+---
+
+---
+
+# Guia de la Aplicacion GRAPS LOGS BMS
+
+## Vista General
+
+La aplicacion analiza ficheros de log exportados desde CoPilot (Formatted Monitor Record Export, bus MIL-STD-1553). Al cargar un log 1553, automaticamente detecta el formato y ofrece dos pestanas de analisis:
+
+| Pestana | Titulo | Funcion |
+|---------|--------|---------|
+| Tab 0 | **Telemetria** | Decodificacion ICD, sparklines, mapa de bits |
+| Tab 1 | **Datos Crudos** | Visor del log original con coloreado, busqueda, filtros, marcadores y decodificacion inline |
+
+Se puede hacer clic en la cabecera de cada pestana para cambiar entre ellas. Ambas estan sincronizadas: navegar en una actualiza la otra.
+
+---
+
+## Tab 0: Telemetria
+
+### Panel de Resumen
+
+Al cargar un log aparecen tarjetas de resumen en la parte superior:
+
+- **Total de registros** — numero de records en el fichero
+- **Duracion** — tiempo total del log (primer al ultimo timestamp)
+- **Δt medio / min / max** — estadisticas del delta-time entre records consecutivos
+- **Errores y Warnings** — contadores totales de registros con error o warning del bus
+- **Cambios totales** — numero de veces que algun campo HK cambio de valor
+- **Desglose por tipo de mensaje** — cuantos records son HK, CMD, FB, SYNC, etc.
+
+### Navegador de Records HK
+
+Un slider permite desplazarse por todos los records HK encontrados en el log:
+
+- **Slider** — arrastra para moverse por la secuencia temporal
+- **Botones** — Primero (⏮), Anterior (◀), Siguiente (▶), Ultimo (⏭)
+- **Indicador** — muestra la posicion actual `N / Total`
+
+Al mover el slider se actualiza:
+
+1. La tabla de campos decodificados
+2. Las sparklines
+3. La posicion sincronizada en el tab de Datos Crudos
+
+### Campos HK Decodificados
+
+Cada campo del ICD se muestra como una tarjeta con:
+
+| Elemento | Descripcion |
+|----------|-------------|
+| **Nombre** | Nombre del campo ICD |
+| **Valor decodificado** | Con unidad si aplica (ej: `48.5 %`) |
+| **Badge de tipo** | `NUM`, `ENUM` o `FLAG` |
+| **Hex crudo** | Valor raw en hexadecimal (ej: `0x61`) |
+| **Indicador de cambio** | Punto de color si el valor cambio respecto al record anterior |
+| **Tooltip** | Al pasar el raton: tipo, escala, unidad, offset, palabra, valores posibles |
+
+**Codificacion de colores de valores:**
+
+- Flags activos (`YES`) → rojo
+- Flags inactivos (`no`) → verde
+- Enumeraciones → cian
+- Numericos → blanco
+
+### Sparklines
+
+Cada campo muestra una mini-grafica temporal (sparkline) que representa la evolucion de su valor a lo largo de todo el log. Una linea vertical indica la posicion actual del slider.
+
+### Mapa de Bits (Bit-Map)
+
+Panel expandible (boton dorado) que muestra la estructura a nivel de bits de la trama HK:
+
+- **9 filas** — una por Data Word (DW0 a DW8)
+- **16 celdas por fila** — un cuadrado por bit, coloreado por campo
+- **Bits reservados** — en gris oscuro
+- **Hover** — tooltip con nombre del campo, offset, valor del bit, valor decodificado
+- **Leyenda** — correspondencia entre colores y nombres de campos
+- **Se carga bajo demanda** — solo se renderiza al expandir el panel para no afectar al rendimiento
+
+---
+
+## Tab 1: Datos Crudos (Raw Log)
+
+### Cabecera
+
+La barra superior muestra:
+
+- **Icono y titulo** — "Datos Crudos"
+- **Campo de busqueda** — busca texto en el log o salta a una linea:
+  - Escribir un numero y pulsar **Enter** → salta a esa linea
+  - Escribir texto y pulsar **Enter** → busca coincidencias
+- **Navegacion de resultados** — flechas ▲/▼ para saltar entre coincidencias, contador `N/Total`
+- **Indicador de posicion** — `Linea N / Total`
+- **Badge de record HK** — si la linea actual pertenece a un record HK, muestra el numero y timestamp
+
+### Barra de Herramientas (Toolbar)
+
+Segunda fila con controles de filtro y navegacion:
+
+#### Chips de Filtro por Tipo de Mensaje
+
+5 botones togglables, cada uno con su color y contador:
+
+| Chip | Color | Que filtra |
+|------|-------|------------|
+| **HK** | Cian (#06b6d4) | Telemetria Housekeeping |
+| **CMD** | Ambar (#f59e0b) | Bloques de Comando |
+| **FB** | Violeta (#8b5cf6) | Bloques de Feedback |
+| **SYNC** | Verde (#10b981) | Datos de Sincronizacion |
+| **OTHER** | Gris (#94a3b8) | Otros tipos no clasificados |
+
+- Click en un chip → activa/desactiva ese tipo
+- Los records del tipo desactivado se atenuan al 15% de opacidad
+- Los chips muestran el conteo de records de cada tipo
+
+#### Navegacion de Errores
+
+- **◀ ERR N ▶** — muestra el numero total de errores. Click en las flechas salta al error anterior/siguiente (con wrap-around)
+
+#### Navegacion de Warnings
+
+- **◀ WARN N ▶** — igual que errores pero para warnings
+
+#### Navegacion de Marcadores (Bookmarks)
+
+- **◀ 🔖 N ▶** — muestra el numero de lineas marcadas. Click en las flechas salta al marcador anterior/siguiente
+
+### Lista de Lineas
+
+Cada linea del log se presenta con:
+
+1. **Indicador lateral izquierdo** — barra de 3px:
+   - Cian si es la linea seleccionada
+   - Rojo si pertenece a un record con error
+   - Naranja si pertenece a un record con warning
+
+2. **Numero de linea** — azul si esta marcada (bookmark)
+
+3. **Icono de marcador** — 🔖 si la linea tiene un bookmark
+
+4. **Badge de tipo** — solo en lineas de inicio de record:
+   - `HK` (cian), `CMD` (ambar), `FB` (violeta), `SYNC` (verde)
+
+5. **Indicador de expansion** — ▸ (colapsado) / ▾ (expandido) para records
+
+6. **Texto del log** — con coloreado sintactico:
+
+| Tipo de linea | Color | Ejemplo |
+|---------------|-------|---------|
+| Record | Azul (#60a5fa) | `Record: 42` |
+| Timestamp | Verde (#4ade80) | `T= 00:000:12:34:56.789` |
+| Delta time | Verde claro (#86efac) | `dT= 00:000:00:00:01.000` |
+| Mensaje | Violeta (#c084fc) | `Msg: BC-RT Transfer` |
+| Bus/Warn/Err | Gris/Ambar/Rojo | `Bus: A  Warn: n/a  Err: n/a` |
+| Command Word | Ambar (#fbbf24) | `\| Cwd1 1C66 (03,T,03,06)` |
+| Data words | Cian (#22d3ee) | `0x0000 0x0061 0x0000...` |
+| Header | Gris | `CoPilot -- Formatted...` |
+| Separador | Gris tenue | `---`, `===`, lineas vacias |
+
+### Interacciones
+
+| Accion | Resultado |
+|--------|-----------|
+| **Click en cualquier linea** | Selecciona la linea; si es inicio de record, expande/colapsa el panel de decodificacion |
+| **Doble click** | Activa/desactiva el marcador 🔖 en esa linea |
+| **Click en linea HK** | Sincroniza el tab de Telemetria al record HK correspondiente |
+
+### Panel de Decodificacion Inline
+
+Al hacer click en una linea de inicio de record se abre un panel expandible debajo que muestra:
+
+- **Numero de record y timestamp** — en azul y verde
+- **Badge del nombre del mensaje** — ej: "HK Telemetry", "BMS Info", "Set BMS Operation"
+- **Command Word** — RT, SA, T/R, WC en ambar
+- **Indicadores de error/warning** — en rojo/ambar si aplica
+- **Data words hex** — todos los datos crudos en cian
+- **Campos ICD decodificados** — tabla con:
+  - Nombre del campo
+  - Valor decodificado (flags en rojo/verde, enums en violeta, numericos en cian)
+  - Raw hex
+  - Tipo de campo
+
+Este panel funciona para **todos los tipos de mensaje**: HK, Feedback (F16-F20) y Comandos (C00-C01), decodificando los campos correspondientes segun el ICD.
+
+---
+
+## Sincronizacion entre Pestanas
+
+Las dos pestanas estan enlazadas bidireccionalmente:
+
+- **Telemetria → Datos Crudos**: al mover el slider HK, el raw log se posiciona en la linea del record correspondiente
+- **Datos Crudos → Telemetria**: al hacer click en una linea perteneciente a un record HK, el slider y los campos decodificados se actualizan
+
+Esto permite analizar un dato sospechoso en la telemetria decodificada y verificarlo inmediatamente en los datos crudos originales, o viceversa.
+
+---
+
+## Atajos de Teclado
+
+| Atajo | Accion |
+|-------|--------|
+| **Ctrl+Click** (sidebar) | Seleccion multiple de graficas (hasta 4) |
+| **Ctrl+Click** (selector columnas) | Toggle de columna individual |
+| **Ctrl+S** (editor de notas) | Guardar nota actual |
+| **Doble click** (grafica) | Reset del zoom |
+| **Doble click** (linea raw log) | Toggle marcador 🔖 |
+| **Boton central raton** (grafica) | Arrastrar para hacer pan |
+| **Rueda del raton** (grafica) | Zoom in/out centrado en cursor |
+| **Enter** (campo busqueda raw log) | Ejecutar busqueda o salto a linea |
+
+---
+
+## Flujo de Trabajo Recomendado
+
+### 1. Carga y Vision General
+
+1. Abrir la aplicacion y hacer click en **+** para anadir un log
+2. Seleccionar el fichero `.log` exportado desde CoPilot
+3. Revisar las **tarjetas de resumen** (Tab Telemetria): errores, warnings, duracion
+4. Mirar el **desglose por tipo de mensaje** para ver cuantos HK, CMD, FB hay
+
+### 2. Analisis de Telemetria HK
+
+1. Usar el **slider** para navegar por los records HK
+2. Observar las **sparklines** para identificar patrones o saltos anomalos
+3. Revisar los campos con **indicador de cambio** (punto coloreado) para detectar transiciones
+4. Expandir el **mapa de bits** para verificar la estructura a nivel de bit
+
+### 3. Investigacion de Anomalias en Datos Crudos
+
+1. Cambiar al tab **Datos Crudos**
+2. Usar los botones **◀ ERR ▶** para navegar directamente a los records con error
+3. Expandir el record (click) para ver la decodificacion ICD completa
+4. Comparar con los datos crudos hex para verificar la decodificacion
+5. Usar los **filtros** para aislar solo un tipo de mensaje (ej: desactivar todo excepto CMD)
+
+### 4. Trazabilidad Cruzada
+
+1. En el tab Telemetria, encontrar un campo sospechoso
+2. Notar el numero de record y timestamp
+3. Cambiar al tab Datos Crudos — automaticamente posicionado en la linea correcta
+4. Expandir el record para ver los datos hex originales
+5. Marcar la linea con **doble click** (🔖) para referencia futura
+
+### 5. Documentacion
+
+1. Abrir las **Notas** desde la barra lateral
+2. Crear una nueva nota o editar esta existente
+3. Anotar hallazgos, numeros de record, capturas de pantalla, observaciones
+4. Las notas se guardan automaticamente y persisten entre sesiones

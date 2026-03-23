@@ -18,7 +18,7 @@ hidden = (
     collect_submodules("PySide6.QtQuick")
     + collect_submodules("PySide6.QtQml")
     + collect_submodules("pyqtgraph")
-    + ["qtawesome"]
+    + ["qtawesome", "markdown", "fitz", "pymupdf", "openpyxl"]
 )
 
 # Data files to bundle inside the exe (via _MEIPASS)
