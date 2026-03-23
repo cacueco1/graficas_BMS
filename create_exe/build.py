@@ -117,6 +117,14 @@ def copy_to_network():
     print(f"  Copiando a: {dest}")
     print("  (esto puede tardar unos minutos por la red) ...")
     shutil.copytree(OUTPUT_DIR, dest)
+
+    # Copiar el lanzador .bat junto a la carpeta (no dentro)
+    bat_src = os.path.join(SCRIPT_DIR, "EJECUTAR_GRAPS.bat")
+    if os.path.isfile(bat_src):
+        bat_dest = os.path.join(NETWORK_DIST, "EJECUTAR_GRAPS.bat")
+        shutil.copy2(bat_src, bat_dest)
+        print(f"  Lanzador copiado: {bat_dest}")
+
     print("  Copia completada.")
     return True
 

@@ -63,9 +63,10 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
-    console=False,           # No console window
-    icon=None,               # Add .ico path here if desired
+    upx=False,               # Disabled — UPX corrupts DLLs on target machines
+    console=False,            # No console window
+    icon=None,                # Add .ico path here if desired
+    contents_directory=".",   # Flat layout — no _internal/ subfolder
 )
 
 coll = COLLECT(
@@ -74,7 +75,7 @@ coll = COLLECT(
     a.zipfiles,
     a.datas,
     strip=False,
-    upx=True,
+    upx=False,                # Disabled — prevents DLL corruption
     upx_exclude=[],
     name="GRAPS_LOGS_BMS",
 )
