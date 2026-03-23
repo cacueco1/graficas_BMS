@@ -24,6 +24,13 @@ BUILD_DIR = os.path.join(PROJECT_DIR, "build")
 DIST_DIR = os.path.join(PROJECT_DIR, "dist")
 OUTPUT_DIR = os.path.join(DIST_DIR, "GRAPS_LOGS_BMS")
 
+# Ruta de red donde se copia automáticamente la distribución
+NETWORK_DIST = (
+    r"\\Azucentfiles01.file.core.windows.net\volcpa01"
+    r"\Grupos-F34\Aeroespacio\Proyectos\repos-git"
+    r"\esa-tde-bms\dist_posprocesado"
+)
+
 # Carpetas de usuario que deben existir junto al .exe
 USER_FOLDERS = ["logs", "notes", "data"]
 
@@ -86,10 +93,41 @@ def create_user_folders():
         print(f"  Creada: {path}")
 
 
+def copy_to_network():
+    """Copia la distribución a la carpeta de red compartida."""
+    if not os.path.isdir(OUTPUT_DIR):
+        print("  AVISO: No existe la carpeta de salida local. Saltando copia.")
+        return False
+
+    dest = os.path.join(NETWORK_DIST, "GRAPS_LOGS_BMS")
+
+    # Verificar accesibilidad de la red
+    if not os.path.isdir(NETWORK_DIST):
+        print(f"  AVISO: No se puede acceder a la ruta de red:")
+        print(f"         {NETWORK_DIST}")
+        print("  La compilación local se completó correctamente.")
+        print("  Copia la carpeta manualmente cuando tengas acceso a la red.")
+        return False
+
+    # Eliminar copia anterior si existe
+    if os.path.isdir(dest):
+        print(f"  Eliminando copia anterior en red ...")
+        shutil.rmtree(dest, ignore_errors=True)
+
+    print(f"  Copiando a: {dest}")
+    print("  (esto puede tardar unos minutos por la red) ...")
+    shutil.copytree(OUTPUT_DIR, dest)
+    print("  Copia completada.")
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description="Compila GRAPS_LOGS_BMS como .exe")
     parser.add_argument("--clean", action="store_true",
                         help="Limpia build/ y dist/ antes de compilar")
+
+    parser.add_argument("--no-network", action="store_true",
+                        help="No copiar la distribución a la carpeta de red")
     args = parser.parse_args()
 
     print("=" * 60)
@@ -97,29 +135,39 @@ def main():
     print("=" * 60 + "\n")
 
     # 1. Requisitos
-    print("[1/4] Verificando requisitos ...")
+    print("[1/5] Verificando requisitos ...")
     check_prerequisites()
     print("  OK\n")
 
     # 2. Limpieza (opcional)
     if args.clean:
-        print("[2/4] Limpiando compilaciones anteriores ...")
+        print("[2/5] Limpiando compilaciones anteriores ...")
         clean_build()
     else:
-        print("[2/4] Limpieza omitida (usar --clean para forzar)\n")
+        print("[2/5] Limpieza omitida (usar --clean para forzar)\n")
 
     # 3. Compilación
-    print("[3/4] Compilando con PyInstaller ...")
+    print("[3/5] Compilando con PyInstaller ...")
     run_pyinstaller()
     print("\n  Compilación exitosa.\n")
 
     # 4. Carpetas de usuario
-    print("[4/4] Creando carpetas de usuario ...")
+    print("[4/5] Creando carpetas de usuario ...")
     create_user_folders()
+
+    # 5. Copia a red
+    if not args.no_network:
+        print("\n[5/5] Copiando distribución a carpeta de red ...")
+        copy_to_network()
+    else:
+        print("\n[5/5] Copia a red omitida (--no-network)\n")
 
     print("\n" + "=" * 60)
     print(f"  EXE listo en: {OUTPUT_DIR}")
     print("  Ejecutable:   GRAPS_LOGS_BMS.exe")
+    if not args.no_network:
+        net_dest = os.path.join(NETWORK_DIST, "GRAPS_LOGS_BMS")
+        print(f"  Copia red:    {net_dest}")
     print("=" * 60)
 
 

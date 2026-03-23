@@ -103,8 +103,10 @@ Contenido de `requirements.txt`:
 
 ```bash
 cd create_exe
-python build.py              # compilación normal
+python build.py              # compilación normal (+ copia a red)
 python build.py --clean      # limpia build/ y dist/ antes de compilar
+python build.py --no-network  # compila sin copiar a la carpeta de red
+python build.py --clean --no-network  # limpia + compila, solo local
 ```
 
 El script realiza automáticamente:
@@ -112,6 +114,7 @@ El script realiza automáticamente:
 2. (Opcional) Limpia carpetas `build/` y `dist/` anteriores
 3. Ejecuta PyInstaller con el archivo `.spec`
 4. Crea las carpetas `logs/`, `notes/` y `data/` dentro de la distribución
+5. Copia la distribución completa a la carpeta de red compartida (omitible con `--no-network`)
 
 ### Opción B: Compilación manual
 
@@ -142,6 +145,28 @@ dist/
 ```
 
 > **Nota:** La carpeta `_internal/` es generada por PyInstaller y contiene las DLLs de Qt, Python embebido y los recursos empaquetados. No modificar.
+
+---
+
+## Distribución en Red
+
+Al compilar, el script copia automáticamente el resultado a la carpeta compartida:
+
+```
+\\Azucentfiles01.file.core.windows.net\volcpa01\Grupos-F34\Aeroespacio\Proyectos\repos-git\esa-tde-bms\
+├── posprocesado.git/          # Repositorio bare del código fuente
+└── dist_posprocesado/         # Distribución compilada (ejecutable)
+    └── GRAPS_LOGS_BMS/
+        ├── GRAPS_LOGS_BMS.exe
+        ├── _internal/
+        ├── data/
+        ├── logs/
+        └── notes/
+```
+
+Cualquier usuario con acceso a la red puede ejecutar directamente desde ahí o copiar la carpeta `GRAPS_LOGS_BMS/` a su equipo.
+
+> Si la red no está disponible en el momento de compilar, el script avisa pero no falla. Puedes copiar manualmente después o usar `--no-network` para omitir este paso.
 
 ---
 
@@ -185,10 +210,16 @@ Se excluyen módulos pesados innecesarios para reducir el tamaño del ejecutable
 
 Para distribuir la aplicación:
 
-1. Compilar con `build.py` o `pyinstaller`
-2. Copiar toda la carpeta `dist/GRAPS_LOGS_BMS/` al destino
+1. Compilar con `build.py` (se copia automáticamente a la red) o con `pyinstaller`
+2. Si se compiló con `--no-network` o manualmente, copiar `dist/GRAPS_LOGS_BMS/` al destino
 3. Asegurarse de que existan las subcarpetas `logs/`, `notes/` y `data/`
 4. El usuario ejecuta `GRAPS_LOGS_BMS.exe` y coloca sus archivos de log en `logs/`
+
+### Carpeta de red
+```
+\\Azucentfiles01.file.core.windows.net\volcpa01\Grupos-F34\Aeroespacio\Proyectos\repos-git\esa-tde-bms\dist_posprocesado\
+```
+Contiene siempre la última versión compilada, accesible para todo el equipo.
 
 ### Formatos de log soportados
 | Formato                | Extensiones          | Detección                                         |
