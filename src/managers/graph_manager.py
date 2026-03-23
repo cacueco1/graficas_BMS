@@ -1689,6 +1689,7 @@ class GraphManager(QObject):
         # Each cycle = 4 consecutive records on SA 15,16,17,18 T with code 0x0013
         bat = self._ICD_BAT_MODULE
         bat_cycles = {}   # rec_index → assembled payload (for any rec in cycle)
+        bat_cycle_list = []  # ordered list of {rec_idx, time, payload}
         bat_buf_idx = {}  # sa → record index (accumulator)
         for ri, r in enumerate(records):
             cw = r.get("cw")
@@ -1711,6 +1712,11 @@ class GraphManager(QObject):
                 # Map all records in this cycle to the payload
                 for ci_ri in cycle_rec_indices:
                     bat_cycles[ci_ri] = payload
+                bat_cycle_list.append({
+                    "rec_idx": first_ri,
+                    "time": records[first_ri].get("time", 0),
+                    "payload": payload,
+                })
                 bat_buf_idx = {}
 
         self._1553_cache = {
@@ -1721,6 +1727,7 @@ class GraphManager(QObject):
             "hk_rec_lines": hk_rec_lines,
             "line_to_rec": line_to_rec,
             "bat_cycles": bat_cycles,
+            "bat_cycle_list": bat_cycle_list,
             "bookmarks": set(),
         }
 
@@ -2395,6 +2402,232 @@ class GraphManager(QObject):
         result = {"series": series, "count": len(sample_hk), "total_hk": n_hk}
         cache["hk_timeseries"] = {"max_points": max_points, "data": result}
         return result
+
+    # ── Battery Module Telemetry APIs ──
+
+    def _decode_bat_cycle(self, payload):
+        """Decode all 24 modules from a battery payload. Returns list of module dicts."""
+        bm = self._ICD_BAT_MODULE
+        modules = []
+        for mi in range(bm["n_modules"]):
+            mod = {"module": mi + 1}
+            fields = []
+            for fdef in bm["fields"]:
+                val = self._bat_module_extract(payload, mi, fdef)
+                offset = mi * bm["words_per_module"] + fdef["word"]
+                raw_w = payload[offset] if offset < len(payload) else 0
+                unit = fdef.get("unit", "")
+                fields.append({
+                    "name": fdef["name"],
+                    "value": f"{val:.1f} {unit}" if unit else f"{val:.1f}",
+                    "numeric": round(val, 2) if val == val else 0,
+                    "unit": unit,
+                    "raw_hex": f"0x{raw_w:04X}",
+                })
+            mod["fields"] = fields
+            modules.append(mod)
+        return modules
+
+    def _bat_aggregate(self, modules):
+        """Compute aggregate stats from decoded battery modules."""
+        voltages = [f["numeric"] for m in modules for f in m["fields"] if f["name"] == "Voltage"]
+        currents = [f["numeric"] for m in modules for f in m["fields"] if f["name"] == "Current"]
+        temps = [f["numeric"] for m in modules for f in m["fields"] if f["name"] == "Temperature"]
+        socs = [f["numeric"] for m in modules for f in m["fields"] if f["name"] == "SoC"]
+        sohcs = [f["numeric"] for m in modules for f in m["fields"] if f["name"] == "SOHC"]
+        sohrs = [f["numeric"] for m in modules for f in m["fields"] if f["name"] == "SOHR"]
+        return {
+            "v_min": round(min(voltages), 1) if voltages else 0,
+            "v_max": round(max(voltages), 1) if voltages else 0,
+            "v_avg": round(sum(voltages) / len(voltages), 1) if voltages else 0,
+            "v_spread": round(max(voltages) - min(voltages), 1) if voltages else 0,
+            "i_total": round(sum(currents), 1) if currents else 0,
+            "t_max": round(max(temps), 1) if temps else 0,
+            "t_min": round(min(temps), 1) if temps else 0,
+            "t_avg": round(sum(temps) / len(temps), 1) if temps else 0,
+            "soc_min": round(min(socs), 1) if socs else 0,
+            "soc_max": round(max(socs), 1) if socs else 0,
+            "soc_avg": round(sum(socs) / len(socs), 1) if socs else 0,
+            "sohc_min": round(min(sohcs), 1) if sohcs else 0,
+            "sohr_min": round(min(sohrs), 1) if sohrs else 0,
+        }
+
+    @Slot(str, int, result="QVariant")
+    def getBatSnapshot(self, graph_id: str, hk_index: int):
+        """Return the battery module snapshot closest to the given HK index.
+        Returns {modules: [...], agg: {...}, cycle_index, time_str, time_s}."""
+        cache = getattr(self, "_1553_cache", None)
+        if not cache or cache.get("graph_id") != graph_id:
+            self.analyze1553(graph_id)
+            cache = getattr(self, "_1553_cache", None)
+            if not cache:
+                return {"modules": [], "agg": {}, "cycle_index": -1}
+
+        bat_list = cache.get("bat_cycle_list", [])
+        if not bat_list:
+            return {"modules": [], "agg": {}, "cycle_index": -1}
+
+        hk_indices = cache.get("hk_indices", [])
+        records = cache["records"]
+        t0 = cache["t0"]
+
+        # Find the HK record time
+        if hk_indices and 0 <= hk_index < len(hk_indices):
+            hk_time = records[hk_indices[hk_index]].get("time", 0)
+        else:
+            hk_time = bat_list[-1]["time"]
+
+        # Binary search for closest battery cycle
+        best_ci = 0
+        best_dt = abs(bat_list[0]["time"] - hk_time)
+        lo, hi = 0, len(bat_list) - 1
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            dt = bat_list[mid]["time"] - hk_time
+            if abs(dt) < best_dt:
+                best_dt = abs(dt)
+                best_ci = mid
+            if dt < 0:
+                lo = mid + 1
+            elif dt > 0:
+                hi = mid - 1
+            else:
+                break
+
+        cycle = bat_list[best_ci]
+        modules = self._decode_bat_cycle(cycle["payload"])
+        agg = self._bat_aggregate(modules)
+        t = cycle["time"] - t0
+
+        return {
+            "modules": modules,
+            "agg": agg,
+            "cycle_index": best_ci,
+            "total_cycles": len(bat_list),
+            "time_str": self._format_seconds(t),
+            "time_s": round(t, 3),
+        }
+
+    @Slot(str, int, result="QVariant")
+    def getBatTimeSeries(self, graph_id: str, max_points: int = 200):
+        """Return downsampled aggregate time-series for battery modules.
+        Returns {times: [float], v_min: [...], v_max: [...], v_avg: [...],
+                 i_total: [...], t_max: [...], soc_min: [...], soc_avg: [...],
+                 count: int, total_cycles: int}."""
+        cache = getattr(self, "_1553_cache", None)
+        if not cache or cache.get("graph_id") != graph_id:
+            self.analyze1553(graph_id)
+            cache = getattr(self, "_1553_cache", None)
+            if not cache:
+                return {"times": [], "count": 0, "total_cycles": 0}
+
+        # Check cache
+        ts_cache = cache.get("bat_timeseries")
+        if ts_cache and ts_cache.get("max_points") == max_points:
+            return ts_cache["data"]
+
+        bat_list = cache.get("bat_cycle_list", [])
+        t0 = cache["t0"]
+        n = len(bat_list)
+        if n == 0:
+            return {"times": [], "count": 0, "total_cycles": 0}
+
+        # Downsample
+        if n <= max_points:
+            sample = list(range(n))
+        else:
+            step = n / max_points
+            sample = [int(i * step) for i in range(max_points)]
+            if sample[-1] != n - 1:
+                sample.append(n - 1)
+
+        bm = self._ICD_BAT_MODULE
+        keys = ["v_min", "v_max", "v_avg", "v_spread", "i_total",
+                "t_max", "t_min", "t_avg", "soc_min", "soc_avg", "sohc_min", "sohr_min"]
+        result_data = {k: [] for k in keys}
+        result_data["times"] = []
+
+        for si in sample:
+            cycle = bat_list[si]
+            modules = self._decode_bat_cycle(cycle["payload"])
+            agg = self._bat_aggregate(modules)
+            result_data["times"].append(round(cycle["time"] - t0, 3))
+            for k in keys:
+                result_data[k].append(agg.get(k, 0))
+
+        result_data["count"] = len(sample)
+        result_data["total_cycles"] = n
+        cache["bat_timeseries"] = {"max_points": max_points, "data": result_data}
+        return result_data
+
+    @Slot(str, result="QVariant")
+    def getBatStats(self, graph_id: str):
+        """Return global battery statistics over the entire session.
+        Returns {first: {...}, last: {...}, global: {...}, weakest_module: int}."""
+        cache = getattr(self, "_1553_cache", None)
+        if not cache or cache.get("graph_id") != graph_id:
+            self.analyze1553(graph_id)
+            cache = getattr(self, "_1553_cache", None)
+            if not cache:
+                return {}
+
+        bat_list = cache.get("bat_cycle_list", [])
+        if not bat_list:
+            return {}
+
+        t0 = cache["t0"]
+        first_mods = self._decode_bat_cycle(bat_list[0]["payload"])
+        last_mods = self._decode_bat_cycle(bat_list[-1]["payload"])
+        first_agg = self._bat_aggregate(first_mods)
+        last_agg = self._bat_aggregate(last_mods)
+
+        # Global min/max across all cycles (sample up to 50 evenly spaced)
+        n = len(bat_list)
+        sample_n = min(n, 50)
+        step = max(1, n // sample_n)
+        g_v_min, g_v_max = float("inf"), float("-inf")
+        g_t_max = float("-inf")
+        g_soc_min = float("inf")
+        g_i_min, g_i_max = float("inf"), float("-inf")
+        # Per-module SoC tracking to find weakest
+        mod_soc_sum = [0.0] * self._ICD_BAT_MODULE["n_modules"]
+        mod_count = 0
+
+        for i in range(0, n, step):
+            mods = self._decode_bat_cycle(bat_list[i]["payload"])
+            agg = self._bat_aggregate(mods)
+            g_v_min = min(g_v_min, agg["v_min"])
+            g_v_max = max(g_v_max, agg["v_max"])
+            g_t_max = max(g_t_max, agg["t_max"])
+            g_soc_min = min(g_soc_min, agg["soc_min"])
+            g_i_min = min(g_i_min, agg["i_total"])
+            g_i_max = max(g_i_max, agg["i_total"])
+            for mi, m in enumerate(mods):
+                soc_val = next((f["numeric"] for f in m["fields"] if f["name"] == "SoC"), 0)
+                mod_soc_sum[mi] += soc_val
+            mod_count += 1
+
+        # Weakest module = lowest average SoC
+        mod_soc_avg = [s / mod_count if mod_count else 0 for s in mod_soc_sum]
+        weakest = mod_soc_avg.index(min(mod_soc_avg)) + 1 if mod_soc_avg else 1
+
+        return {
+            "first": first_agg,
+            "last": last_agg,
+            "first_time": self._format_seconds(bat_list[0]["time"] - t0),
+            "last_time": self._format_seconds(bat_list[-1]["time"] - t0),
+            "global_v_min": round(g_v_min, 1),
+            "global_v_max": round(g_v_max, 1),
+            "global_t_max": round(g_t_max, 1),
+            "global_soc_min": round(g_soc_min, 1),
+            "global_i_min": round(g_i_min, 1),
+            "global_i_max": round(g_i_max, 1),
+            "v_drop": round(first_agg["v_avg"] - last_agg["v_avg"], 1),
+            "soc_drop": round(first_agg["soc_avg"] - last_agg["soc_avg"], 1),
+            "t_rise": round(last_agg["t_avg"] - first_agg["t_avg"], 1),
+            "weakest_module": weakest,
+            "total_cycles": n,
+        }
 
     def _format_seconds(self, total_s: float) -> str:
         """Format seconds to HH:MM:SS.mmm"""

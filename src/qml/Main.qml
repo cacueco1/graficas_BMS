@@ -809,6 +809,9 @@ ApplicationWindow {
             property var hkTimeSeries: null     // cached sparkline time-series data
             property var bitMapData: null       // cached bit-map layout for current HK record
             property bool bitMapStale: true      // flag: data needs refresh when panel opens
+            property var batSnapshot: null       // current battery module snapshot
+            property var batTimeSeries: null     // cached battery aggregate time-series
+            property var batStats: null          // global battery session statistics
             ListModel { id: hkFieldsModel }
 
             function loadHKSnapshot(idx) {
@@ -821,6 +824,8 @@ ApplicationWindow {
                 }
                 // Mark bit-map stale — only recompute when user opens a panel
                 bitMapStale = true
+                // Load battery snapshot for this HK position
+                batSnapshot = graphManager.getBatSnapshot(graphId, idx)
                 // Sync raw log viewer
                 var ctx = graphManager.getRawLogContext(graphId, idx)
                 bus1553Container.rawLogTotalLines = ctx.total_lines
@@ -948,6 +953,8 @@ ApplicationWindow {
                             hkIndex = hkCount - 1
                             loadHKSnapshot(hkIndex)
                             hkTimeSeries = graphManager.getHKTimeSeries(graphId, 500)
+                            batTimeSeries = graphManager.getBatTimeSeries(graphId, 200)
+                            batStats = graphManager.getBatStats(graphId)
                         } else {
                             hkIndex = -1
                             hkSnapshot = null
@@ -2205,10 +2212,15 @@ ApplicationWindow {
                         Rectangle { Layout.fillWidth: true; height: 1; color: colors.border || "#334155" }
 
                         // ── TAB 0: Telemetry ──
-                        Flickable {
+                        ColumnLayout {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             visible: bus1553Container.currentTab === 0
+                            spacing: 0
+
+                        Flickable {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
                             contentHeight: statsCol.height
                             clip: true
                             boundsBehavior: Flickable.StopAtBounds
@@ -2223,10 +2235,63 @@ ApplicationWindow {
                                 width: parent.width
                                 spacing: 12
 
+                                property bool statsExpanded: false
+                                property bool decodedExpanded: true
+
                                 Item { height: 8 }
+
+                                // ── Section: Estadísticas Generales (collapsible) ──
+                                Rectangle {
+                                    Layout.fillWidth: true; height: 36; radius: 8
+                                    color: colors.surface || "#282840"
+                                    border.color: (colors.accent || "#06b6d4") + "25"; border.width: 1
+
+                                    RowLayout {
+                                        anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 6
+                                        Text {
+                                            text: statsCol.statsExpanded ? "\u25BC" : "\u25B6"
+                                            color: colors.accent || "#06b6d4"; font.pixelSize: 10
+                                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: statsCol.statsExpanded = !statsCol.statsExpanded }
+                                        }
+                                        Image {
+                                            source: iconSource("fa5s.chart-bar", colors.accent || "#06b6d4", 13)
+                                            sourceSize: Qt.size(13, 13); smooth: true
+                                        }
+                                        Text {
+                                            text: "Estadísticas Generales"
+                                            color: colors.text || "#e2e8f0"; font.pixelSize: 12; font.bold: true
+                                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: statsCol.statsExpanded = !statsCol.statsExpanded }
+                                        }
+                                        Rectangle {
+                                            width: 16; height: 16; radius: 8
+                                            color: statsHelpMa.containsMouse ? (colors.accent || "#06b6d4") + "30" : "transparent"
+                                            border.color: (colors.textSecondary || "#94a3b8") + "60"; border.width: 1
+                                            Text { anchors.centerIn: parent; text: "?"; color: colors.textSecondary || "#94a3b8"; font.pixelSize: 9; font.bold: true }
+                                            MouseArea {
+                                                id: statsHelpMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                            }
+                                            ToolTip {
+                                                visible: statsHelpMa.containsMouse; delay: 300
+                                                text: "Resumen del archivo de log 1553:\n• Total de registros y duración\n• Intervalos de tiempo (avg/min/max Δt)\n• Conteo de errores y warnings\n• Tipos de mensaje detectados (HK, FB, CMD…)"
+                                                font.pixelSize: 11
+                                            }
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                        Text {
+                                            visible: !statsCol.statsExpanded
+                                            text: {
+                                                if (!panel.analysisData || !panel.analysisData.stats) return ""
+                                                var s = panel.analysisData.stats
+                                                return s.total + " reg  \u00B7  " + s.duration + "  \u00B7  " + s.errors + " err"
+                                            }
+                                            color: colors.textSecondary || "#94a3b8"; font.pixelSize: 9; font.family: "Consolas"
+                                        }
+                                    }
+                                }
 
                                 // Summary cards
                                 GridLayout {
+                                    visible: statsCol.statsExpanded
                                     Layout.fillWidth: true
                                     columns: 3
                                     columnSpacing: 10
@@ -2284,22 +2349,27 @@ ApplicationWindow {
                                     }
                                 }
 
-                                // Message type breakdown
-                                Text {
-                                    text: tr("msg_types")
-                                    color: colors.text || "#e2e8f0"
-                                    font.pixelSize: 14; font.bold: true
-                                    Layout.topMargin: 4
-                                }
+                                ColumnLayout {
+                                    visible: statsCol.statsExpanded
+                                    Layout.fillWidth: true
+                                    spacing: 10
 
-                                Repeater {
-                                    model: (panel.analysisData && panel.analysisData.stats) ? panel.analysisData.stats.msg_types : []
+                                    // Message type breakdown title
+                                    Text {
+                                        text: tr("msg_types")
+                                        color: colors.text || "#e2e8f0"
+                                        font.pixelSize: 14; font.bold: true
+                                        Layout.topMargin: 4
+                                    }
 
-                                    Rectangle {
-                                        required property var modelData
-                                        Layout.fillWidth: true
-                                        height: 36; radius: 8
-                                        color: colors.surface || "#282840"
+                                    Repeater {
+                                        model: (panel.analysisData && panel.analysisData.stats) ? panel.analysisData.stats.msg_types : []
+
+                                        Rectangle {
+                                            required property var modelData
+                                            Layout.fillWidth: true
+                                            height: 36; radius: 8
+                                            color: colors.surface || "#282840"
 
                                         RowLayout {
                                             anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12
@@ -2323,188 +2393,529 @@ ApplicationWindow {
                                         }
                                     }
                                 }
+                                } // end ColumnLayout wrapper for stats+msg_types
 
-                                // ICD Decoded Telemetry Navigator
+                                // ── BMS Battery Dashboard (collapsible) ──
                                 Rectangle {
+                                    id: bmsDashPanel
                                     Layout.fillWidth: true
-                                    height: hkNavContent.implicitHeight + 16
+                                    visible: panel.batSnapshot !== null && panel.batSnapshot.modules && panel.batSnapshot.modules.length > 0
+                                    property bool bmsDashExpanded: true
+                                    Layout.preferredHeight: bmsDashExpanded ? bmsDashCol.implicitHeight + 16 : 36
                                     radius: 10
                                     color: (colors.surface || "#282840")
-                                    border.color: (colors.accent || "#06b6d4") + "40"
-                                    border.width: 1
-                                    visible: panel.hkCount > 0
+                                    border.color: "#facc1540"; border.width: 1
                                     Layout.topMargin: 8
+                                    clip: true
+
+                                    Behavior on Layout.preferredHeight { NumberAnimation { duration: 200; easing.type: Easing.InOutQuad } }
 
                                     ColumnLayout {
-                                        id: hkNavContent
+                                        id: bmsDashCol
                                         anchors.fill: parent; anchors.margins: 8
                                         spacing: 6
 
-                                        // Title + record info
+                                        // Title (clickable to toggle)
                                         RowLayout {
-                                            Layout.fillWidth: true
-                                            spacing: 8
-
-                                            Image {
-                                                source: iconSource("fa5s.satellite-dish", colors.accent || "#06b6d4", 15)
-                                                sourceSize: Qt.size(15, 15); smooth: true
+                                            Layout.fillWidth: true; spacing: 8
+                                            Text {
+                                                text: bmsDashPanel.bmsDashExpanded ? "\u25BC" : "\u25B6"
+                                                color: "#facc15"; font.pixelSize: 10
+                                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: bmsDashPanel.bmsDashExpanded = !bmsDashPanel.bmsDashExpanded }
                                             }
                                             Text {
-                                                text: tr("decoded_telemetry")
-                                                color: colors.text || "#e2e8f0"
-                                                font.pixelSize: 14; font.bold: true
+                                                text: "\u26A1 BMS Battery Dashboard"
+                                                color: "#facc15"; font.pixelSize: 14; font.bold: true; font.family: "Consolas"
+                                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: bmsDashPanel.bmsDashExpanded = !bmsDashPanel.bmsDashExpanded }
+                                            }
+                                            Rectangle {
+                                                width: 16; height: 16; radius: 8
+                                                color: bmsHelpMa.containsMouse ? "#facc1530" : "transparent"
+                                                border.color: "#facc1560"; border.width: 1
+                                                Text { anchors.centerIn: parent; text: "?"; color: "#facc15"; font.pixelSize: 9; font.bold: true }
+                                                MouseArea {
+                                                    id: bmsHelpMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                }
+                                                ToolTip {
+                                                    visible: bmsHelpMa.containsMouse; delay: 300
+                                                    text: "Panel de resumen BMS (Battery Management System):\n• V avg: Voltaje medio de los 24 módulos\n• I total: Corriente total (negativa = descarga)\n• T max: Temperatura máxima detectada\n• SoC min: Estado de carga mínimo\n• ΔV: Dispersión de voltaje (desequilibrio)\n• Fila inferior: Estadísticas de sesión completa\n\nDatos extraídos del comando F19 (0x0013)"
+                                                    font.pixelSize: 11
+                                                }
                                             }
                                             Item { Layout.fillWidth: true }
-                                            // Record badge
                                             Rectangle {
-                                                width: recBadgeText.implicitWidth + 14; height: 22; radius: 6
-                                                color: (colors.accent || "#06b6d4") + "20"
-                                                visible: panel.hkSnapshot !== null
+                                                width: batCycleLabel.implicitWidth + 16; height: 20; radius: 6
+                                                color: "#facc1520"
+                                                Layout.rightMargin: 4
                                                 Text {
-                                                    id: recBadgeText; anchors.centerIn: parent
-                                                    text: panel.hkSnapshot ? ("#" + panel.hkSnapshot.record + "  " + panel.hkSnapshot.time_str) : ""
-                                                    color: colors.accent || "#06b6d4"
-                                                    font.pixelSize: 11; font.family: "Consolas"; font.bold: true
+                                                    id: batCycleLabel; anchors.centerIn: parent
+                                                    text: panel.batSnapshot ? ("Cycle " + (panel.batSnapshot.cycle_index + 1) + "/" + panel.batSnapshot.total_cycles + "  " + panel.batSnapshot.time_str) : ""
+                                                    color: "#facc15"; font.pixelSize: 9; font.family: "Consolas"; font.bold: true
                                                 }
                                             }
                                         }
 
-                                        // Navigation bar: |< < slider > >|
+                                        // Gauge cards row
                                         RowLayout {
-                                            Layout.fillWidth: true
-                                            spacing: 4
+                                            visible: bmsDashPanel.bmsDashExpanded
+                                            Layout.fillWidth: true; spacing: 6
 
-                                            // First
-                                            Rectangle {
-                                                width: 28; height: 28; radius: 6
-                                                color: hkFirstMa.containsMouse ? (colors.hover || "#334155") : "transparent"
-                                                Image {
-                                                    anchors.centerIn: parent
-                                                    source: iconSource("fa5s.step-backward", panel.hkIndex > 0 ? (colors.text || "#e2e8f0") : (colors.textSecondary || "#94a3b8"), 12)
-                                                    sourceSize: Qt.size(12, 12); smooth: true
+                                            Repeater {
+                                                model: {
+                                                    var a = panel.batSnapshot ? panel.batSnapshot.agg : null
+                                                    var st = panel.batStats || {}
+                                                    if (!a || a.v_avg === undefined) return []
+                                                    return [
+                                                        { label: "V avg",    value: a.v_avg.toFixed(1),   unit: "mV",  color: "#22d3ee",
+                                                          sub: "\u25B2" + a.v_max.toFixed(0) + "  \u25BC" + a.v_min.toFixed(0),
+                                                          warn: a.v_min < 2800 },
+                                                        { label: "I total",  value: a.i_total.toFixed(1), unit: "mA",  color: "#60a5fa",
+                                                          sub: a.i_total < 0 ? "Descarga" : a.i_total > 10 ? "Carga" : "Idle",
+                                                          warn: false },
+                                                        { label: "T max",    value: a.t_max.toFixed(1),   unit: "\u00B0C", color: "#fb923c",
+                                                          sub: "avg " + a.t_avg.toFixed(1) + "\u00B0C",
+                                                          warn: a.t_max > 45 },
+                                                        { label: "SoC min",  value: a.soc_min.toFixed(1), unit: "%",   color: "#4ade80",
+                                                          sub: "avg " + a.soc_avg.toFixed(1) + "%",
+                                                          warn: a.soc_min < 20 },
+                                                        { label: "\u0394V",  value: a.v_spread.toFixed(1),unit: "mV",  color: "#a78bfa",
+                                                          sub: "Desequilibrio",
+                                                          warn: a.v_spread > 400 }
+                                                    ]
                                                 }
-                                                MouseArea {
-                                                    id: hkFirstMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                                    onClicked: { if (panel.hkIndex > 0) { panel.hkIndex = 0; hkSlider.value = 0; panel.loadHKSnapshot(0) } }
-                                                }
-                                            }
-                                            // Prev
-                                            Rectangle {
-                                                width: 28; height: 28; radius: 6
-                                                color: hkPrevMa.containsMouse ? (colors.hover || "#334155") : "transparent"
-                                                Image {
-                                                    anchors.centerIn: parent
-                                                    source: iconSource("fa5s.chevron-left", panel.hkIndex > 0 ? (colors.text || "#e2e8f0") : (colors.textSecondary || "#94a3b8"), 12)
-                                                    sourceSize: Qt.size(12, 12); smooth: true
-                                                }
-                                                MouseArea {
-                                                    id: hkPrevMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                                    onClicked: {
-                                                        if (panel.hkIndex > 0) {
-                                                            panel.hkIndex--
-                                                            hkSlider.value = panel.hkIndex
-                                                            panel.loadHKSnapshot(panel.hkIndex)
+
+                                                Rectangle {
+                                                    required property var modelData
+                                                    Layout.fillWidth: true; height: 72; radius: 8
+                                                    color: modelData.warn ? "#ef444415" : (colors.graphBg || "#0f172a")
+                                                    border.color: modelData.warn ? "#ef444460" : modelData.color + "30"
+                                                    border.width: 1
+
+                                                    ColumnLayout {
+                                                        anchors.fill: parent; anchors.margins: 6; spacing: 2
+                                                        Text {
+                                                            text: modelData.label
+                                                            color: modelData.color + "90"; font.pixelSize: 9; font.family: "Consolas"; font.bold: true
+                                                        }
+                                                        RowLayout {
+                                                            spacing: 3
+                                                            Text {
+                                                                text: modelData.value
+                                                                color: modelData.warn ? "#f87171" : modelData.color
+                                                                font.pixelSize: 18; font.bold: true; font.family: "Consolas"
+                                                            }
+                                                            Text {
+                                                                text: modelData.unit
+                                                                color: modelData.color + "70"; font.pixelSize: 10; font.family: "Consolas"
+                                                                Layout.alignment: Qt.AlignBottom; Layout.bottomMargin: 2
+                                                            }
+                                                        }
+                                                        Text {
+                                                            text: modelData.sub
+                                                            color: colors.textSecondary || "#64748b"; font.pixelSize: 8; font.family: "Consolas"
                                                         }
                                                     }
                                                 }
-                                            }
-
-                                            // Slider
-                                            Slider {
-                                                id: hkSlider
-                                                Layout.fillWidth: true
-                                                from: 0; to: Math.max(panel.hkCount - 1, 0)
-                                                stepSize: 1
-                                                value: panel.hkIndex
-                                                snapMode: Slider.SnapAlways
-
-                                                background: Rectangle {
-                                                    x: hkSlider.leftPadding
-                                                    y: hkSlider.topPadding + hkSlider.availableHeight / 2 - height / 2
-                                                    width: hkSlider.availableWidth; height: 4; radius: 2
-                                                    color: colors.border || "#334155"
-
-                                                    Rectangle {
-                                                        width: hkSlider.visualPosition * parent.width; height: parent.height; radius: 2
-                                                        color: colors.accent || "#06b6d4"
-                                                    }
-                                                }
-                                                handle: Rectangle {
-                                                    x: hkSlider.leftPadding + hkSlider.visualPosition * (hkSlider.availableWidth - width)
-                                                    y: hkSlider.topPadding + hkSlider.availableHeight / 2 - height / 2
-                                                    width: 16; height: 16; radius: 8
-                                                    color: hkSlider.pressed ? Qt.lighter(colors.accent || "#06b6d4", 1.2) : (colors.accent || "#06b6d4")
-                                                    border.color: colors.background || "#1e1e2e"; border.width: 2
-                                                }
-
-                                                onMoved: {
-                                                    var idx = Math.round(value)
-                                                    if (idx !== panel.hkIndex) {
-                                                        panel.hkIndex = idx
-                                                        panel.loadHKSnapshot(idx)
-                                                    }
-                                                }
-                                            }
-
-                                            // Next
-                                            Rectangle {
-                                                width: 28; height: 28; radius: 6
-                                                color: hkNextMa.containsMouse ? (colors.hover || "#334155") : "transparent"
-                                                Image {
-                                                    anchors.centerIn: parent
-                                                    source: iconSource("fa5s.chevron-right", panel.hkIndex < panel.hkCount - 1 ? (colors.text || "#e2e8f0") : (colors.textSecondary || "#94a3b8"), 12)
-                                                    sourceSize: Qt.size(12, 12); smooth: true
-                                                }
-                                                MouseArea {
-                                                    id: hkNextMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                                    onClicked: {
-                                                        if (panel.hkIndex < panel.hkCount - 1) {
-                                                            panel.hkIndex++
-                                                            hkSlider.value = panel.hkIndex
-                                                            panel.loadHKSnapshot(panel.hkIndex)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            // Last
-                                            Rectangle {
-                                                width: 28; height: 28; radius: 6
-                                                color: hkLastMa.containsMouse ? (colors.hover || "#334155") : "transparent"
-                                                Image {
-                                                    anchors.centerIn: parent
-                                                    source: iconSource("fa5s.step-forward", panel.hkIndex < panel.hkCount - 1 ? (colors.text || "#e2e8f0") : (colors.textSecondary || "#94a3b8"), 12)
-                                                    sourceSize: Qt.size(12, 12); smooth: true
-                                                }
-                                                MouseArea {
-                                                    id: hkLastMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                                    onClicked: {
-                                                        var last = panel.hkCount - 1
-                                                        if (panel.hkIndex < last) {
-                                                            panel.hkIndex = last
-                                                            hkSlider.value = last
-                                                            panel.loadHKSnapshot(last)
-                                                        }
-                                                    }
-                                                }
-                                            }
-
-                                            // Position label
-                                            Text {
-                                                text: (panel.hkIndex + 1) + " / " + panel.hkCount
-                                                color: colors.textSecondary || "#94a3b8"
-                                                font.pixelSize: 11; font.family: "Consolas"
-                                                Layout.preferredWidth: 80
-                                                horizontalAlignment: Text.AlignRight
                                             }
                                         }
 
+                                        // Session stats row (from batStats)
+                                        RowLayout {
+                                            Layout.fillWidth: true; spacing: 6
+                                            visible: bmsDashPanel.bmsDashExpanded && panel.batStats !== null && panel.batStats.total_cycles > 0
 
+                                            Repeater {
+                                                model: {
+                                                    var st = panel.batStats
+                                                    if (!st || !st.total_cycles) return []
+                                                    return [
+                                                        { label: "V drop",     value: st.v_drop.toFixed(1) + " mV",  color: "#22d3ee" },
+                                                        { label: "SoC drop",   value: st.soc_drop.toFixed(1) + " %", color: "#4ade80" },
+                                                        { label: "T rise",     value: st.t_rise.toFixed(1) + " \u00B0C", color: "#fb923c" },
+                                                        { label: "Weakest",    value: "M" + st.weakest_module,       color: "#f87171" },
+                                                        { label: "Cycles",     value: st.total_cycles.toString(),    color: "#a78bfa" }
+                                                    ]
+                                                }
+
+                                                Rectangle {
+                                                    required property var modelData
+                                                    Layout.fillWidth: true; height: 36; radius: 6
+                                                    color: colors.graphBg || "#0f172a"
+
+                                                    RowLayout {
+                                                        anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8; spacing: 4
+                                                        Text {
+                                                            text: modelData.label
+                                                            color: colors.textSecondary || "#64748b"; font.pixelSize: 9; font.family: "Consolas"
+                                                            Layout.fillWidth: true
+                                                        }
+                                                        Text {
+                                                            text: modelData.value
+                                                            color: modelData.color; font.pixelSize: 11; font.family: "Consolas"; font.bold: true
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // ── Battery Module Grid (24 modules) ──
+                                Rectangle {
+                                    id: batGridPanel
+                                    Layout.fillWidth: true
+                                    visible: panel.batSnapshot !== null && panel.batSnapshot.modules && panel.batSnapshot.modules.length > 0
+                                    Layout.preferredHeight: batGridExpanded ? batGridCol.implicitHeight + 16 : 36
+                                    radius: 10
+                                    color: (colors.surface || "#282840")
+                                    border.color: "#22d3ee30"; border.width: 1
+                                    Layout.topMargin: 4
+                                    clip: true
+                                    property bool batGridExpanded: true
+
+                                    Behavior on Layout.preferredHeight { NumberAnimation { duration: 200; easing.type: Easing.InOutQuad } }
+
+                                    ColumnLayout {
+                                        id: batGridCol
+                                        anchors.fill: parent; anchors.margins: 8
+                                        spacing: 2
+
+                                        // Collapsible header
+                                        RowLayout {
+                                            Layout.fillWidth: true; spacing: 6
+                                            Text {
+                                                text: batGridPanel.batGridExpanded ? "\u25BC" : "\u25B6"
+                                                color: "#22d3ee"; font.pixelSize: 10
+                                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: batGridPanel.batGridExpanded = !batGridPanel.batGridExpanded }
+                                            }
+                                            Text {
+                                                text: "\u26A1 Battery Modules (24)   \u00B7   F19 Get All Cell Info"
+                                                color: "#22d3ee"; font.pixelSize: 11; font.bold: true; font.family: "Consolas"
+                                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: batGridPanel.batGridExpanded = !batGridPanel.batGridExpanded }
+                                            }
+                                            Rectangle {
+                                                width: 16; height: 16; radius: 8
+                                                color: batGridHelpMa.containsMouse ? "#22d3ee30" : "transparent"
+                                                border.color: "#22d3ee60"; border.width: 1
+                                                Text { anchors.centerIn: parent; text: "?"; color: "#22d3ee"; font.pixelSize: 9; font.bold: true }
+                                                MouseArea {
+                                                    id: batGridHelpMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                }
+                                                ToolTip {
+                                                    visible: batGridHelpMa.containsMouse; delay: 300
+                                                    text: "Tabla detallada de los 24 módulos de batería:\n• Voltage (mV): V = raw / 15\n• Current (mA): I = (raw − 32760) / 9.1\n• Temperature (°C): T = (raw − 19500) / 0.65\n• SoC (%): byte bajo de word 3 / 2.5\n• SOHC (%): byte alto de word 3 / 2.5\n• SOHR (%): byte alto de word 4 / 2.5\n\nDatos multi-bloque SA15-18, código 0x0013"
+                                                    font.pixelSize: 11
+                                                }
+                                            }
+                                            Item { Layout.fillWidth: true }
+                                            Text {
+                                                text: "Fórmulas:  V=raw/15   I=(raw\u221232760)/9.1   T=(raw\u221219500)/0.65   SoC,SOHC,SOHR=byte/2.5"
+                                                color: "#facc1560"; font.pixelSize: 7; font.family: "Consolas"; font.italic: true
+                                                visible: batGridPanel.batGridExpanded
+                                            }
+                                        }
+
+                                        // Grid content (only when expanded)
+                                        Column {
+                                            Layout.fillWidth: true
+                                            visible: batGridPanel.batGridExpanded
+                                            spacing: 0
+
+                                            // Header row
+                                            Row {
+                                                spacing: 0
+                                                Rectangle {
+                                                    width: 36; height: 22; color: "transparent"
+                                                    Text { anchors.centerIn: parent; text: "#"; color: colors.textSecondary || "#94a3b8"; font.pixelSize: 9; font.family: "Consolas"; font.bold: true }
+                                                }
+                                                Repeater {
+                                                    model: panel.batSnapshot && panel.batSnapshot.modules && panel.batSnapshot.modules.length > 0
+                                                         ? panel.batSnapshot.modules[0].fields : []
+                                                    Rectangle {
+                                                        required property var modelData
+                                                        property bool isWide: modelData.name === "Voltage" || modelData.name === "Current" || modelData.name === "Temperature"
+                                                        width: isWide ? 90 : 60; height: 22; color: "transparent"
+                                                        Text {
+                                                            anchors.centerIn: parent
+                                                            text: modelData.name + (modelData.unit ? " (" + modelData.unit + ")" : "")
+                                                            color: colors.textSecondary || "#94a3b8"; font.pixelSize: 8; font.family: "Consolas"; font.bold: true
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Rectangle { width: parent.width; height: 1; color: (colors.border || "#334155") + "30" }
+
+                                            // Module rows
+                                            Repeater {
+                                                model: panel.batSnapshot ? panel.batSnapshot.modules : []
+                                                Row {
+                                                    id: telBatRow
+                                                    required property var modelData
+                                                    required property int index
+                                                    spacing: 0
+                                                    Rectangle {
+                                                        width: 36; height: 22
+                                                        color: telBatRow.index % 2 === 0 ? (colors.graphBg || "#1e293b") + "40" : "transparent"
+                                                        Text {
+                                                            anchors.centerIn: parent
+                                                            text: ("0" + telBatRow.modelData.module).slice(-2)
+                                                            color: "#60a5fa"; font.pixelSize: 9; font.family: "Consolas"; font.bold: true
+                                                        }
+                                                    }
+                                                    Repeater {
+                                                        model: telBatRow.modelData.fields
+                                                        Rectangle {
+                                                            required property var modelData
+                                                            property bool isWide: modelData.name === "Voltage" || modelData.name === "Current" || modelData.name === "Temperature"
+                                                            width: isWide ? 90 : 60; height: 22
+                                                            color: {
+                                                                var base = telBatRow.index % 2 === 0 ? (colors.graphBg || "#1e293b") + "40" : "transparent"
+                                                                // Alarm highlighting
+                                                                if (modelData.name === "Voltage" && modelData.numeric < 2800) return "#ef444420"
+                                                                if (modelData.name === "Temperature" && modelData.numeric > 45) return "#ef444420"
+                                                                if (modelData.name === "SoC" && modelData.numeric < 20) return "#f59e0b20"
+                                                                return base
+                                                            }
+                                                            Text {
+                                                                anchors.centerIn: parent
+                                                                text: modelData.value
+                                                                color: modelData.name === "Temperature" ? "#fb923c"
+                                                                     : modelData.name === "SoC" ? "#4ade80"
+                                                                     : modelData.name === "SOHC" || modelData.name === "SOHR" ? "#a78bfa"
+                                                                     : modelData.name === "Current" ? "#60a5fa"
+                                                                     : "#22d3ee"
+                                                                font.pixelSize: 9; font.family: "Consolas"
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // ── Section: Telemetría Decodificada (collapsible) ──
+                                Rectangle {
+                                    Layout.fillWidth: true; height: 36; radius: 8
+                                    color: colors.surface || "#282840"
+                                    border.color: (colors.accent || "#06b6d4") + "25"; border.width: 1
+                                    Layout.topMargin: 8
+                                    visible: panel.hkCount > 0
+
+                                    RowLayout {
+                                        anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 6
+                                        Text {
+                                            text: statsCol.decodedExpanded ? "\u25BC" : "\u25B6"
+                                            color: colors.accent || "#06b6d4"; font.pixelSize: 10
+                                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: statsCol.decodedExpanded = !statsCol.decodedExpanded }
+                                        }
+                                        Image {
+                                            source: iconSource("fa5s.satellite-dish", colors.accent || "#06b6d4", 13)
+                                            sourceSize: Qt.size(13, 13); smooth: true
+                                        }
+                                        Text {
+                                            text: "Telemetr\u00eda Decodificada ICD"
+                                            color: colors.text || "#e2e8f0"; font.pixelSize: 12; font.bold: true
+                                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: statsCol.decodedExpanded = !statsCol.decodedExpanded }
+                                        }
+                                        Rectangle {
+                                            width: 16; height: 16; radius: 8
+                                            color: decodedHelpMa.containsMouse ? (colors.accent || "#06b6d4") + "30" : "transparent"
+                                            border.color: (colors.textSecondary || "#94a3b8") + "60"; border.width: 1
+                                            Text { anchors.centerIn: parent; text: "?"; color: colors.textSecondary || "#94a3b8"; font.pixelSize: 9; font.bold: true }
+                                            MouseArea {
+                                                id: decodedHelpMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                            }
+                                            ToolTip {
+                                                visible: decodedHelpMa.containsMouse; delay: 300
+                                                text: "Telemetría HK (Housekeeping) decodificada según ICD:\n• Campos numéricos: SoC batería, SoH, corriente\n  recomendada, dispersiones (SoC, SoH, Temp)\n• Campos de estado: Status batería, dominio,\n  BMS status, balance status\n• Flags de error: 11 bits de batería + 2 de BMS\n• Sparklines: tendencia temporal de cada campo\n\nNavegue con el slider inferior entre snapshots HK"
+                                                font.pixelSize: 11
+                                            }
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                        Text {
+                                            visible: !statsCol.decodedExpanded
+                                            text: (panel.hkIndex + 1) + " / " + panel.hkCount + " HK"
+                                            color: colors.textSecondary || "#94a3b8"; font.pixelSize: 9; font.family: "Consolas"
+                                        }
+                                    }
+                                }
+
+                                // ICD Decoded Telemetry Navigator — (moved to fixed bottom bar)
+
+                                // ── Battery Sparkline Cards (aggregate time-series) ──
+                                Repeater {
+                                    model: {
+                                        if (!statsCol.decodedExpanded) return []
+                                        var ts = panel.batTimeSeries
+                                        if (!ts || !ts.count || ts.count < 2) return []
+                                        var agg = panel.batSnapshot ? panel.batSnapshot.agg : null
+                                        return [
+                                            { key: "v_avg",    label: "Voltage avg",     unit: "mV",  color: "#22d3ee", icon: "\u26A1",
+                                              current: agg ? agg.v_avg.toFixed(1) : "--",
+                                              extra: agg ? ("\u25B2" + agg.v_max.toFixed(0) + "  \u25BC" + agg.v_min.toFixed(0)) : "",
+                                              series: ts.v_avg, cursor: ts.v_avg },
+                                            { key: "v_spread", label: "\u0394V Desequilibrio", unit: "mV", color: "#a78bfa", icon: "\u2194",
+                                              current: agg ? agg.v_spread.toFixed(1) : "--",
+                                              extra: "",
+                                              series: ts.v_spread, cursor: ts.v_spread },
+                                            { key: "i_total",  label: "Current total",   unit: "mA",  color: "#60a5fa", icon: "\u21C6",
+                                              current: agg ? agg.i_total.toFixed(1) : "--",
+                                              extra: agg ? (agg.i_total < 0 ? "Descarga" : agg.i_total > 10 ? "Carga" : "Idle") : "",
+                                              series: ts.i_total, cursor: ts.i_total },
+                                            { key: "t_max",    label: "Temperature max",  unit: "\u00B0C", color: "#fb923c", icon: "\uD83C\uDF21",
+                                              current: agg ? agg.t_max.toFixed(1) : "--",
+                                              extra: agg ? ("avg " + agg.t_avg.toFixed(1) + "\u00B0C") : "",
+                                              series: ts.t_max, cursor: ts.t_max },
+                                            { key: "soc_min",  label: "SoC min",          unit: "%",   color: "#4ade80", icon: "\uD83D\uDD0B",
+                                              current: agg ? agg.soc_min.toFixed(1) : "--",
+                                              extra: agg ? ("avg " + agg.soc_avg.toFixed(1) + "%") : "",
+                                              series: ts.soc_min, cursor: ts.soc_min },
+                                            { key: "sohc_min", label: "SOHC min",         unit: "%",   color: "#e879f9", icon: "\u2665",
+                                              current: agg ? agg.sohc_min.toFixed(1) : "--",
+                                              extra: "",
+                                              series: ts.sohc_min, cursor: ts.sohc_min }
+                                        ]
+                                    }
+
+                                    Rectangle {
+                                        required property var modelData
+                                        required property int index
+                                        Layout.fillWidth: true
+                                        height: batSparkCol.implicitHeight
+                                        radius: 8
+                                        color: colors.surface || "#282840"
+                                        border.color: modelData.color + "25"; border.width: 1
+
+                                        ColumnLayout {
+                                            id: batSparkCol
+                                            anchors.left: parent.left; anchors.right: parent.right
+                                            anchors.top: parent.top
+                                            anchors.margins: 8
+                                            spacing: 2
+
+                                            // Header row: icon + label + value + unit + extra
+                                            RowLayout {
+                                                Layout.fillWidth: true; spacing: 6
+                                                Text {
+                                                    text: modelData.icon
+                                                    font.pixelSize: 12
+                                                }
+                                                Text {
+                                                    text: modelData.label
+                                                    color: modelData.color
+                                                    font.pixelSize: 11; font.bold: true; font.family: "Consolas"
+                                                }
+                                                Item { Layout.fillWidth: true }
+                                                Text {
+                                                    text: modelData.current + " " + modelData.unit
+                                                    color: modelData.color
+                                                    font.pixelSize: 14; font.bold: true; font.family: "Consolas"
+                                                }
+                                                Text {
+                                                    visible: modelData.extra !== ""
+                                                    text: modelData.extra
+                                                    color: "#64748b"; font.pixelSize: 9; font.family: "Consolas"
+                                                }
+                                            }
+
+                                            // Sparkline canvas
+                                            Canvas {
+                                                id: batSparkCanvas
+                                                Layout.fillWidth: true
+                                                Layout.preferredHeight: 40
+
+                                                property var seriesData: modelData.series
+                                                property string lineColor: modelData.color
+                                                property real cursorPos: panel.batSnapshot && panel.batTimeSeries && panel.batTimeSeries.count > 1
+                                                    ? panel.batSnapshot.cycle_index / (panel.batTimeSeries.total_cycles - 1)
+                                                    : 0.5
+
+                                                onCursorPosChanged: requestPaint()
+                                                onSeriesDataChanged: requestPaint()
+
+                                                onPaint: {
+                                                    var ctx = getContext("2d")
+                                                    var w = width, h = height
+                                                    ctx.clearRect(0, 0, w, h)
+
+                                                    var vals = seriesData
+                                                    if (!vals || vals.length < 2) return
+                                                    var n = vals.length
+
+                                                    var vmin = vals[0], vmax = vals[0]
+                                                    for (var i = 1; i < n; i++) {
+                                                        if (vals[i] < vmin) vmin = vals[i]
+                                                        if (vals[i] > vmax) vmax = vals[i]
+                                                    }
+                                                    var range = vmax - vmin
+                                                    if (range === 0) range = 1
+
+                                                    var pad = 3
+                                                    var plotH = h - pad * 2
+                                                    var plotW = w - 2
+
+                                                    // Fill area
+                                                    ctx.fillStyle = lineColor + "18"
+                                                    ctx.beginPath()
+                                                    ctx.moveTo(1, h - pad)
+                                                    for (var j = 0; j < n; j++) {
+                                                        var fx = 1 + (j / (n - 1)) * plotW
+                                                        var fy = pad + plotH - ((vals[j] - vmin) / range) * plotH
+                                                        ctx.lineTo(fx, fy)
+                                                    }
+                                                    ctx.lineTo(1 + plotW, h - pad)
+                                                    ctx.closePath()
+                                                    ctx.fill()
+
+                                                    // Line
+                                                    ctx.strokeStyle = lineColor
+                                                    ctx.lineWidth = 1.5
+                                                    ctx.beginPath()
+                                                    for (var k = 0; k < n; k++) {
+                                                        var lx = 1 + (k / (n - 1)) * plotW
+                                                        var ly = pad + plotH - ((vals[k] - vmin) / range) * plotH
+                                                        if (k === 0) ctx.moveTo(lx, ly)
+                                                        else ctx.lineTo(lx, ly)
+                                                    }
+                                                    ctx.stroke()
+
+                                                    // Cursor line
+                                                    var cx = 1 + cursorPos * plotW
+                                                    ctx.strokeStyle = (colors.danger || "#ef4444")
+                                                    ctx.lineWidth = 1.5
+                                                    ctx.beginPath()
+                                                    ctx.moveTo(cx, 0)
+                                                    ctx.lineTo(cx, h)
+                                                    ctx.stroke()
+
+                                                    // Cursor dot
+                                                    var ci = Math.round(cursorPos * (n - 1))
+                                                    if (ci >= 0 && ci < n) {
+                                                        var dotY = pad + plotH - ((vals[ci] - vmin) / range) * plotH
+                                                        ctx.fillStyle = colors.danger || "#ef4444"
+                                                        ctx.beginPath()
+                                                        ctx.arc(cx, dotY, 3.5, 0, 2 * Math.PI)
+                                                        ctx.fill()
+                                                    }
+
+                                                    // Min/Max labels
+                                                    ctx.fillStyle = "#64748b"
+                                                    ctx.font = "8px Consolas"
+                                                    ctx.textAlign = "left"
+                                                    ctx.fillText(vmax.toFixed(1), 3, pad + 6)
+                                                    ctx.fillText(vmin.toFixed(1), 3, h - pad - 1)
+                                                }
+
+                                                Component.onCompleted: requestPaint()
+                                            }
+                                        }
                                     }
                                 }
 
                                 // Decoded HK fields from current snapshot
                                 Repeater {
-                                    model: hkFieldsModel
+                                    model: statsCol.decodedExpanded ? hkFieldsModel : 0
 
                                     ColumnLayout {
                                         Layout.fillWidth: true
@@ -2978,6 +3389,169 @@ ApplicationWindow {
                                 Item { height: 8 }
                             }
                         }
+
+                        // ── Fixed bottom navigator bar ──
+                        Rectangle {
+                            Layout.fillWidth: true
+                            height: hkNavBottomContent.implicitHeight + 12
+                            color: colors.surface || "#282840"
+                            border.color: (colors.accent || "#06b6d4") + "30"
+                            border.width: 1
+                            visible: panel.hkCount > 0
+
+                            ColumnLayout {
+                                id: hkNavBottomContent
+                                anchors.fill: parent; anchors.margins: 6
+                                spacing: 4
+
+                                // Info row: record badge + position
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 6
+                                    Image {
+                                        source: iconSource("fa5s.satellite-dish", colors.accent || "#06b6d4", 12)
+                                        sourceSize: Qt.size(12, 12); smooth: true
+                                    }
+                                    Text {
+                                        text: tr("decoded_telemetry")
+                                        color: colors.text || "#e2e8f0"
+                                        font.pixelSize: 11; font.bold: true
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    Rectangle {
+                                        width: recBadgeText.implicitWidth + 12; height: 20; radius: 6
+                                        color: (colors.accent || "#06b6d4") + "20"
+                                        visible: panel.hkSnapshot !== null
+                                        Text {
+                                            id: recBadgeText; anchors.centerIn: parent
+                                            text: panel.hkSnapshot ? ("#" + panel.hkSnapshot.record + "  " + panel.hkSnapshot.time_str) : ""
+                                            color: colors.accent || "#06b6d4"
+                                            font.pixelSize: 10; font.family: "Consolas"; font.bold: true
+                                        }
+                                    }
+                                }
+
+                                // Navigation bar: |< < slider > >| position
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 4
+
+                                    Rectangle {
+                                        width: 26; height: 26; radius: 6
+                                        color: hkFirstMa.containsMouse ? (colors.hover || "#334155") : "transparent"
+                                        Image {
+                                            anchors.centerIn: parent
+                                            source: iconSource("fa5s.step-backward", panel.hkIndex > 0 ? (colors.text || "#e2e8f0") : (colors.textSecondary || "#94a3b8"), 11)
+                                            sourceSize: Qt.size(11, 11); smooth: true
+                                        }
+                                        MouseArea {
+                                            id: hkFirstMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                            onClicked: { if (panel.hkIndex > 0) { panel.hkIndex = 0; hkSlider.value = 0; panel.loadHKSnapshot(0) } }
+                                        }
+                                    }
+                                    Rectangle {
+                                        width: 26; height: 26; radius: 6
+                                        color: hkPrevMa.containsMouse ? (colors.hover || "#334155") : "transparent"
+                                        Image {
+                                            anchors.centerIn: parent
+                                            source: iconSource("fa5s.chevron-left", panel.hkIndex > 0 ? (colors.text || "#e2e8f0") : (colors.textSecondary || "#94a3b8"), 11)
+                                            sourceSize: Qt.size(11, 11); smooth: true
+                                        }
+                                        MouseArea {
+                                            id: hkPrevMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                if (panel.hkIndex > 0) {
+                                                    panel.hkIndex--
+                                                    hkSlider.value = panel.hkIndex
+                                                    panel.loadHKSnapshot(panel.hkIndex)
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Slider {
+                                        id: hkSlider
+                                        Layout.fillWidth: true
+                                        from: 0; to: Math.max(panel.hkCount - 1, 0)
+                                        stepSize: 1; value: panel.hkIndex
+                                        snapMode: Slider.SnapAlways
+
+                                        background: Rectangle {
+                                            x: hkSlider.leftPadding
+                                            y: hkSlider.topPadding + hkSlider.availableHeight / 2 - height / 2
+                                            width: hkSlider.availableWidth; height: 4; radius: 2
+                                            color: colors.border || "#334155"
+                                            Rectangle {
+                                                width: hkSlider.visualPosition * parent.width; height: parent.height; radius: 2
+                                                color: colors.accent || "#06b6d4"
+                                            }
+                                        }
+                                        handle: Rectangle {
+                                            x: hkSlider.leftPadding + hkSlider.visualPosition * (hkSlider.availableWidth - width)
+                                            y: hkSlider.topPadding + hkSlider.availableHeight / 2 - height / 2
+                                            width: 14; height: 14; radius: 7
+                                            color: hkSlider.pressed ? Qt.lighter(colors.accent || "#06b6d4", 1.2) : (colors.accent || "#06b6d4")
+                                            border.color: colors.background || "#1e1e2e"; border.width: 2
+                                        }
+
+                                        onMoved: {
+                                            var idx = Math.round(value)
+                                            if (idx !== panel.hkIndex) {
+                                                panel.hkIndex = idx
+                                                panel.loadHKSnapshot(idx)
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        width: 26; height: 26; radius: 6
+                                        color: hkNextMa.containsMouse ? (colors.hover || "#334155") : "transparent"
+                                        Image {
+                                            anchors.centerIn: parent
+                                            source: iconSource("fa5s.chevron-right", panel.hkIndex < panel.hkCount - 1 ? (colors.text || "#e2e8f0") : (colors.textSecondary || "#94a3b8"), 11)
+                                            sourceSize: Qt.size(11, 11); smooth: true
+                                        }
+                                        MouseArea {
+                                            id: hkNextMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                if (panel.hkIndex < panel.hkCount - 1) {
+                                                    panel.hkIndex++
+                                                    hkSlider.value = panel.hkIndex
+                                                    panel.loadHKSnapshot(panel.hkIndex)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Rectangle {
+                                        width: 26; height: 26; radius: 6
+                                        color: hkLastMa.containsMouse ? (colors.hover || "#334155") : "transparent"
+                                        Image {
+                                            anchors.centerIn: parent
+                                            source: iconSource("fa5s.step-forward", panel.hkIndex < panel.hkCount - 1 ? (colors.text || "#e2e8f0") : (colors.textSecondary || "#94a3b8"), 11)
+                                            sourceSize: Qt.size(11, 11); smooth: true
+                                        }
+                                        MouseArea {
+                                            id: hkLastMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                var last = panel.hkCount - 1
+                                                if (panel.hkIndex < last) {
+                                                    panel.hkIndex = last
+                                                    hkSlider.value = last
+                                                    panel.loadHKSnapshot(last)
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        text: (panel.hkIndex + 1) + " / " + panel.hkCount
+                                        color: colors.textSecondary || "#94a3b8"
+                                        font.pixelSize: 10; font.family: "Consolas"
+                                        Layout.preferredWidth: 70
+                                        horizontalAlignment: Text.AlignRight
+                                    }
+                                }
+                            }
+                        }
+                        } // end TAB 0 wrapper ColumnLayout
 
                         // ── TAB 1: Raw Log Viewer ──
                         Item {
@@ -3958,21 +4532,32 @@ ApplicationWindow {
                             function rebuildModel() {
                                 chartColModel.clear()
                                 var lastGroup = ""
+                                var groupLabels = {
+                                    "hk_num": tr("charts_group_hk_num"),
+                                    "hk_flag": tr("charts_group_hk_flag"),
+                                    "bat": tr("charts_group_bat"),
+                                    "fb": tr("charts_group_fb"),
+                                    "cmd": tr("charts_group_cmd"),
+                                    "raw": tr("charts_group_raw")
+                                }
                                 for (var i = 0; i < allColumns.length; i++) {
                                     var c = allColumns[i]
                                     var grp
                                     if (c._icd_msg === "hk") {
                                         grp = (c._field_type === "numeric") ? "hk_num" : "hk_flag"
-                                    } else {
+                                    } else if (c._icd_msg === "bat_module") {
                                         grp = "bat"
+                                    } else if (c._icd_msg === "fb") {
+                                        grp = "fb"
+                                    } else if (c._icd_msg === "cmd") {
+                                        grp = "cmd"
+                                    } else {
+                                        grp = "raw"
                                     }
                                     if (grp !== lastGroup) {
-                                        var lbl = grp === "bat" ? tr("charts_group_bat")
-                                            : grp === "hk_num" ? tr("charts_group_hk_num")
-                                            : tr("charts_group_hk_flag")
                                         chartColModel.append({
                                             entryType: "group",
-                                            label: lbl,
+                                            label: groupLabels[grp] || grp,
                                             colIndex: -1, colUnit: "", selected: false
                                         })
                                         lastGroup = grp
@@ -3999,7 +4584,9 @@ ApplicationWindow {
                                         cols.push(c.index)
                                     else if (preset === "soc" && c._icd_msg === "bat_module" && c.name.indexOf("SoC") >= 0)
                                         cols.push(c.index)
-                                    else if (preset === "soh" && c._icd_msg === "bat_module" && (c.name.indexOf("SOHC") >= 0 || c.name.indexOf("SOHR") >= 0))
+                                    else if (preset === "sohc" && c._icd_msg === "bat_module" && c.name.indexOf("SOHC") >= 0)
+                                        cols.push(c.index)
+                                    else if (preset === "sohr" && c._icd_msg === "bat_module" && c.name.indexOf("SOHR") >= 0)
                                         cols.push(c.index)
                                     else if (preset === "hk_num" && c._icd_msg === "hk" && c._field_type === "numeric")
                                         cols.push(c.index)
@@ -4111,7 +4698,8 @@ ApplicationWindow {
                                                     { label: "Corrientes", preset: "currents", icon: "fa5s.plug" },
                                                     { label: "Temperatura", preset: "temperature", icon: "fa5s.thermometer-half" },
                                                     { label: "SoC", preset: "soc", icon: "fa5s.battery-three-quarters" },
-                                                    { label: "SoH", preset: "soh", icon: "fa5s.heartbeat" },
+                                                    { label: "SOHC", preset: "sohc", icon: "fa5s.heartbeat" },
+                                                    { label: "SOHR", preset: "sohr", icon: "fa5s.shield-alt" },
                                                     { label: "HK Num.", preset: "hk_num", icon: "fa5s.satellite-dish" },
                                                     { label: "HK Estado", preset: "hk_flag", icon: "fa5s.flag" }
                                                 ]
@@ -6237,7 +6825,7 @@ ApplicationWindow {
     FileDialog {
         id: fileDialog
         title: tr("select_log")
-        nameFilters: ["Log files (*.log *.csv *.txt *.RAW *.raw)", "All files (*)"]
+        nameFilters: ["Log files (*.log *.csv *.txt *.RAW *.raw *.XLS *.xls)", "All files (*)"]
         currentFolder: graphManager ? ("file:///" + graphManager.logsDirectory()) : ""
         onAccepted: {
             var path = selectedFile.toString()
