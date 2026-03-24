@@ -64,7 +64,7 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,               # Disabled — UPX corrupts DLLs on target machines
-    console=False,            # No console window
+    console=False,            # Production: no console window
     icon=None,                # Add .ico path here if desired
     contents_directory=".",   # Flat layout — no _internal/ subfolder
 )
