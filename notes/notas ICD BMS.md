@@ -528,3 +528,415 @@ Esto permite analizar un dato sospechoso en la telemetria decodificada y verific
 2. Crear una nueva nota o editar esta existente
 3. Anotar hallazgos, numeros de record, capturas de pantalla, observaciones
 4. Las notas se guardan automaticamente y persisten entre sesiones
+
+---
+---
+
+# Formato RAW del Bus 1553 — Estructura a Nivel de Palabra
+
+## Introduccion
+
+Ademas del formato de texto formateado ("CoPilot Formatted Monitor Record Export"), la herramienta soporta ficheros **RAW** exportados desde CoPilot. Estos contienen los datos brutos tal como se capturan en el bus MIL-STD-1553, en formato tabulado hexadecimal, y permiten un analisis mas detallado del protocolo a nivel de palabra.
+
+---
+
+## Estructura del Fichero RAW
+
+El fichero RAW es un TSV (Tab-Separated Values) con 3 lineas de cabecera seguidas de una linea por cada mensaje capturado en el bus.
+
+### Cabeceras
+
+| Linea | Contenido |
+|-------|-----------|
+| 1 | Nombres de campos del fichero (`Version`, `DataType`, `RecordVersion`, ...) |
+| 2 | Valores de campos del fichero (metadatos generales) |
+| 3 | Nombres de columnas de los records (`DataCount`, `TimeTagLow`, `TimeTagHigh`, ...) |
+
+### Columnas de Datos (por record)
+
+Cada linea de datos contiene las siguientes columnas separadas por tabuladores:
+
+| Col | Indice | Campo | Tipo | Descripcion |
+|-----|--------|-------|------|-------------|
+| 0 | `cols[0]` | RecordType | hex | Tipo de registro |
+| 1 | `cols[1]` | TimeTagLow | hex | 32 bits bajos del timestamp (microsegundos) |
+| 2 | `cols[2]` | TimeTagHigh | hex | 32 bits altos del timestamp (microsegundos) |
+| 3 | `cols[3]` | (reservado) | hex | — |
+| 4 | `cols[4]` | (reservado) | hex | — |
+| 5 | `cols[5]` | DataCount | hex | Numero de Data Words en este mensaje |
+| 6 | `cols[6]` | (reservado) | hex | — |
+| 7 | `cols[7]` | **CWD1** | hex | **Command Word 1** (palabra de comando) |
+| 8 | `cols[8]` | CWD2 / STS | hex | Command Word 2 o Status Word |
+| 9-11 | `cols[9-11]` | (reservados) | hex | — |
+| 12+ | `cols[12..12+N]` | **Data Words** | hex | Hasta 32 palabras de datos (N = DataCount) |
+
+### Reconstruccion del Timestamp
+
+El timestamp completo se obtiene combinando los dos campos de 32 bits:
+
+```python
+time_us = (TimeTagHigh << 32) | TimeTagLow
+```
+
+El resultado esta en **microsegundos**. Para convertir a formato legible:
+
+```python
+total_s  = time_us / 1_000_000
+days     = int(total_s // 86400)
+hours    = int((total_s % 86400) // 3600)
+minutes  = int((total_s % 3600) // 60)
+seconds  = int(total_s % 60)
+micros   = int(time_us % 1_000_000)
+# Formato: DDD:HH:MM:SS,uuuuuu
+```
+
+---
+
+## Command Word (CWD1) — Decodificacion
+
+La Command Word (16 bits) del MIL-STD-1553 se codifica asi:
+
+```
+Bit:  15  14  13  12  11  10   9   8   7   6   5   4   3   2   1   0
+     [── RT Address ──] [T/R] [── Sub-Address ──] [── Word Count ──]
+      bits 15-11          bit 10    bits 9-5          bits 4-0
+```
+
+### Extraccion de Campos
+
+```python
+cwd1 = int(cols[7], 16)    # valor hex de la Command Word
+
+rt  = (cwd1 >> 11) & 0x1F  # RT Address (0-30, 31 = broadcast)
+tr  = (cwd1 >> 10) & 0x01  # T/R bit: 1 = Transmit (RT→BC), 0 = Receive (BC→RT)
+sa  = (cwd1 >> 5)  & 0x1F  # Sub-Address (0-31)
+wc  = cwd1 & 0x1F          # Word Count (0 = 32 palabras)
+if wc == 0:
+    wc = 32
+```
+
+### Significado del bit T/R
+
+| T/R | Valor | Direccion | Significado |
+|-----|-------|-----------|-------------|
+| **T** | 1 | RT → BC | El RT **transmite** datos al BC (respuesta/feedback) |
+| **R** | 0 | BC → RT | El BC **envia** datos al RT (comando/escritura) |
+
+### Ejemplo de Decodificacion
+
+```
+CWD1 = 0x1C66
+
+Binario: 0001 1100 0110 0110
+         ^^^^^ ^  ^^^^^ ^^^^^
+         RT=3  T  SA=3  WC=6
+
+→ RT 03, Transmit, SA 03, 6 palabras
+→ Este es el mensaje HK Telemetry (SA3, T) con 6 data words
+```
+
+Otro ejemplo:
+
+```
+CWD1 = 0x0FE0
+
+Binario: 0000 1111 1110 0000
+         ^^^^^ ^  ^^^^^ ^^^^^
+         RT=1  T  SA=31 WC=0(=32)
+
+→ RT 01, Transmit, SA 31, 32 palabras
+```
+
+---
+
+## Tipos de Mensaje segun SA y T/R
+
+La combinacion de Sub-Address y bit T/R determina el tipo de mensaje:
+
+| SA | T/R | Tipo | Nombre en ICD |
+|----|-----|------|---------------|
+| 2 | T | SYNC | Datos de sincronizacion |
+| 3 | T | HK | HK Telemetry (9 DW, telemetria housekeeping) |
+| 3 | R | RAW | HK Telemetry escritura (BC→RT) |
+| 15 | R | CMD | Command Block 1 |
+| 16 | R | CMD | Command Block 2 |
+| 17 | R | CMD | Command Block 3 |
+| 18 | R | CMD | Command Block 4 |
+| 19-26 | R | CMD | Command Blocks 5-12 |
+| 15 | T | FB | Feedback Block 1 |
+| 16 | T | FB | Feedback Block 2 |
+| 17 | T | FB | Feedback Block 3 |
+| 18 | T | FB | Feedback Block 4 |
+| 19-26 | T | FB | Feedback Blocks 5-12 |
+
+---
+
+## Mensajes Multi-Bloque: Feedback F19 (Get All Cell Info)
+
+### Concepto
+
+El mensaje F19 (codigo `0x0013`) es un **feedback multi-bloque** que transporta la informacion de las **24 celdas/modulos de bateria**. Como un solo mensaje 1553 acepta maximo 32 Data Words, los datos se reparten en 4 Sub-Addresses consecutivos (SA15 a SA18), cada uno con 32 palabras.
+
+### Estructura del Ciclo Multi-Bloque
+
+| SA | T/R | Contenido | Palabras |
+|----|-----|-----------|----------|
+| SA15 | T | `[Code Word]` + 31 Data Words | 32 |
+| SA16 | T | 32 Data Words | 32 |
+| SA17 | T | 32 Data Words | 32 |
+| SA18 | T | 32 Data Words | 32 |
+| | | **Total** | **128** |
+
+- La primera palabra de SA15 es el **Code Word** (`0x0013`) que identifica el tipo de feedback
+- Las 127 palabras restantes forman el payload de datos
+
+### Identificacion en el RAW
+
+Para detectar un ciclo F19 completo en el fichero RAW:
+
+```python
+cwd1 = int(cols[7], 16)
+sa   = (cwd1 >> 5) & 0x1F
+tr   = (cwd1 >> 10) & 1
+
+# Buscar SA15 con Transmit y code word 0x0013
+if tr == 1 and sa == 15:
+    words = [int(cols[12+j], 16) for j in range(32)]
+    if words[0] == 0x0013:     # ← Code Word F19
+        cycle = {15: words}    # Inicio del ciclo
+
+# Acumular SA16, SA17, SA18
+elif tr == 1 and sa in (16, 17, 18):
+    cycle[sa] = words
+
+# Ciclo completo cuando tenemos las 4 SAs
+if len(cycle) == 4:
+    # Ensamblar payload (omitir code word de SA15)
+    payload = cycle[15][1:] + cycle[16] + cycle[17] + cycle[18]
+    # payload = 31 + 32 + 32 + 32 = 127 palabras
+```
+
+### Distribucion del Payload
+
+```
+Payload total: 127 palabras
+ - 24 modulos × 5 palabras = 120 palabras de datos
+ - 7 palabras de padding (ceros al final de SA18)
+```
+
+Las 7 palabras finales del payload siempre son `0x0000` (padding). Solo las primeras 120 son datos utiles.
+
+---
+
+## Modulos de Bateria — Decodificacion de las 5 Palabras
+
+Cada modulo de bateria ocupa **5 palabras consecutivas** dentro del payload ensamblado:
+
+```
+Modulo N (N = 0..23):
+  offset = N * 5
+
+  Word 0: Voltage       (16 bits, palabra completa)
+  Word 1: Current       (16 bits, palabra completa)
+  Word 2: Temperature   (16 bits, palabra completa)
+  Word 3: SoC + SOHC    (byte bajo = SoC, byte alto = SOHC)
+  Word 4: SOHR + pad    (byte alto = SOHR, byte bajo = padding)
+```
+
+### Distribucion de Bytes en Words 3 y 4
+
+```
+Word 3 = 0xHHLL
+  LL (bits 0-7)  = SoC raw    → State of Charge
+  HH (bits 8-15) = SOHC raw   → State of Health (Cell)
+
+Word 4 = 0xHHLL
+  HH (bits 8-15) = SOHR raw   → State of Health (Resistance)
+  LL (bits 0-7)  = Padding (no usado)
+```
+
+### Formulas de Conversion
+
+Las formulas de conversion de valores raw a unidades fisicas son:
+
+| Parametro | Formula | Unidad | Rango tipico |
+|-----------|---------|--------|--------------|
+| **Voltage** | `raw / 15` | mV | 2000-4500 mV (~2.0-4.5 V por celda) |
+| **Current** | `(raw - 32760) / 9.1` | mA | -3500 a +3500 mA |
+| **Temperature** | `(raw - 19500) / 0.65` | °C | -10 a +60 °C |
+| **SoC** | `byte_bajo / 2.5` | % | 0 - 100% |
+| **SOHC** | `byte_alto / 2.5` | % | 0 - 100% |
+| **SOHR** | `byte_alto / 2.5` | % | 0 - 100% |
+
+### Ejemplo Numerico
+
+Para un modulo con las palabras: `0xE9A6  0x8017  0x4C6C  0x6464  0x6400`
+
+```
+Voltage:     0xE9A6 = 59814 → 59814 / 15       = 3987.6 mV (3.99 V)
+Current:     0x8017 = 32791 → (32791 - 32760) / 9.1 = 3.4 mA
+Temperature: 0x4C6C = 19564 → (19564 - 19500) / 0.65 = 98.5 °C
+SoC:         byte bajo de 0x6464 = 0x64 = 100 → 100 / 2.5 = 40.0%
+SOHC:        byte alto de 0x6464 = 0x64 = 100 → 100 / 2.5 = 40.0%
+SOHR:        byte alto de 0x6400 = 0x64 = 100 → 100 / 2.5 = 40.0%
+```
+
+### Tabla de Modulos (24 modulos)
+
+Los 24 modulos se distribuyen secuencialmente en el payload:
+
+| Modulo | Offset en payload | SA de origen (aproximado) |
+|--------|-------------------|---------------------------|
+| 1-6 | 0-29 | SA15 (tras code word) |
+| 7-12 | 30-59 | SA15 (2 ultimas) + SA16 |
+| 13-18 | 60-89 | SA16 (ultimas) + SA17 |
+| 19-24 | 90-119 | SA17 (ultimas) + SA18 |
+| (padding) | 120-126 | SA18 (7 ceros finales) |
+
+Notar que los modulos **cruzan los limites entre SAs**, por lo que es imprescindible ensamblar el payload completo antes de extraer los datos por modulo.
+
+---
+
+## Consistencia y Validacion
+
+### Verificaciones de Integridad
+
+Al analizar un ciclo multi-bloque se pueden aplicar las siguientes comprobaciones:
+
+1. **Conteo de palabras**: cada SA debe reportar exactamente 32 palabras (DataCount = 0x20)
+2. **Code Word**: la primera palabra de SA15 debe ser `0x0013`
+3. **Padding**: las ultimas 7 palabras del payload deben ser `0x0000`
+4. **Rango de tension**: todos los modulos deben tener voltajes en el rango 2000-4500 mV (celdas de litio)
+5. **Rango de temperatura**: los valores deben estar en rango fisicamente razonable (-40 a +80 °C)
+6. **SoC/SoH**: los porcentajes deben estar entre 0% y 100% (raw 0-250, excepto 0xFF = invalido)
+7. **Coherencia entre modulos**: los 24 modulos de una misma bateria deben tener tensiones similares (dispersion tipica < 100 mV)
+
+### Evolucion Temporal
+
+Comparando ciclos F19 a lo largo del log se puede obtener:
+
+- **Evolucion de tension** por celda
+- **Curva de corriente** (carga/descarga)
+- **Perfil termico** durante operacion
+- **Degradacion de SoH** entre sesiones
+
+---
+
+## Otros Mensajes de Feedback (Bloque Unico)
+
+Ademas del F19 multi-bloque, existen feedbacks de bloque unico con su propio code word:
+
+### Identificacion del Tipo de Feedback
+
+La primera Data Word de cualquier feedback es el **Code Word** que identifica el mensaje:
+
+| Code Word | Hex | Nombre | Palabras de Datos |
+|-----------|-----|--------|-------------------|
+| 0x0010 | 10 | F16 - Get BMS Info | 1 |
+| 0x0011 | 11 | F17 - Get Battery Info | 3 |
+| 0x0012 | 12 | F18 - Get Cell Info | 4 |
+| 0x0013 | 13 | F19 - Get All Cell Info | 127 (multi-bloque) |
+| 0x0014 | 14 | F20 - Get Battery Advice | 1 |
+
+### Decodificacion en el RAW
+
+Para feedbacks de bloque unico:
+
+```python
+cwd1 = int(cols[7], 16)
+sa   = (cwd1 >> 5) & 0x1F
+tr   = (cwd1 >> 10) & 1
+
+if tr == 1:  # Transmit = Feedback
+    words = [int(cols[12+j], 16) for j in range(dc)]
+    code = words[0]           # Primera palabra = Code Word
+    data = words[1:]          # Resto = datos del feedback
+
+    if code == 0x0010:        # F16 - Get BMS Info
+        bms_status = data[0] & 0x07
+        balance_status = (data[0] >> 3) & 0x03
+        # ...
+
+    elif code == 0x0011:      # F17 - Get Battery Info
+        errors = data[0]      # 11 flags de error
+        soc = ((data[1] >> 0) & 0xFF) * 0.5   # %
+        soh = ((data[1] >> 8) & 0xFF) * 0.5   # %
+        # ...
+```
+
+---
+
+## Mensajes de Comando en el RAW
+
+Los mensajes de comando (BC→RT, bit T/R = 0) se identifican por:
+
+1. **T/R = 0** (Receive): el BC envia datos al RT
+2. **SA 15-26**: Sub-Addresses reservados para comandos
+3. **Code Word**: primera Data Word identifica el tipo de comando
+
+### Identificacion del Tipo de Comando
+
+| Code Word | Hex | Nombre | Palabras de Datos |
+|-----------|-----|--------|-------------------|
+| 0x0000 | 00 | C00 - Set BMS Operation | 1 |
+| 0x0001 | 01 | C01 - Set Cell Operation | 2 |
+
+### Decodificacion en el RAW
+
+```python
+cwd1 = int(cols[7], 16)
+sa   = (cwd1 >> 5) & 0x1F
+tr   = (cwd1 >> 10) & 1
+
+if tr == 0 and sa in range(15, 27):  # Receive = Command
+    words = [int(cols[12+j], 16) for j in range(dc)]
+    code = words[0]           # Primera palabra = Code Word
+    data = words[1:]          # Resto = datos del comando
+
+    if code == 0x0000:        # C00 - Set BMS Operation
+        bms_op = data[0] & 0x07             # bits 0-2
+        monitoring = (data[0] >> 4) & 0x03  # bits 4-5
+        balancing = (data[0] >> 6) & 0x03   # bits 6-7
+
+    elif code == 0x0001:      # C01 - Set Cell Operation
+        cell_number = data[0]               # 16 bits
+        cell_balance = (data[1]) & 0x03     # bits 0-1
+```
+
+---
+
+## Secuencia Tipica de Mensajes en el Bus
+
+Un ciclo completo del bus suele seguir esta secuencia:
+
+```
+1. SYNC     (SA2, T)   → Sincronizacion
+2. HK       (SA3, T)   → Telemetria Housekeeping (9 palabras)
+3. CMD      (SA15, R)  → Comando del BC al RT
+4. FB SA15  (SA15, T)  → Feedback bloque 1 (incluye code word 0x0013)
+5. FB SA16  (SA16, T)  → Feedback bloque 2
+6. FB SA17  (SA17, T)  → Feedback bloque 3
+7. FB SA18  (SA18, T)  → Feedback bloque 4
+   (los 4 feedbacks forman un ciclo F19 completo)
+8. Repeat...
+```
+
+El periodo tipico de un ciclo completo es del orden de milisegundos. La herramienta calcula automaticamente las estadisticas de delta-time entre records consecutivos.
+
+---
+
+## Resumen de Formulas
+
+| Parametro | Formula | Fuente | Unidad |
+|-----------|---------|--------|--------|
+| Voltage (celda) | `raw / 15` | F19 Word 0 | mV |
+| Current | `(raw - 32760) / 9.1` | F19 Word 1 | mA |
+| Temperature | `(raw - 19500) / 0.65` | F19 Word 2 | °C |
+| SoC | `lo_byte / 2.5` | F19 Word 3 bajo | % |
+| SOHC | `hi_byte / 2.5` | F19 Word 3 alto | % |
+| SOHR | `hi_byte / 2.5` | F19 Word 4 alto | % |
+| Battery SoC (HK) | `raw_byte * 0.5` | HK DW3 bajo | % |
+| Battery SoH (HK) | `raw_byte * 0.5` | HK DW3 alto | % |
+| Rec. Charge Curr (HK) | `raw_byte * 0.5` | HK DW4 bajo | % |
+
+Nota: las formulas del F19 (multi-bloque) difieren de las del HK porque representan datos a nivel de **celda individual** con mayor resolucion, mientras que el HK reporta datos a nivel de **bateria global**.
