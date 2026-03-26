@@ -2368,6 +2368,7 @@ ApplicationWindow {
                     visible: panel.is1553
 
                     property int currentTab: 0   // 0=Telemetry, 1=Raw Log, 2=Charts, 3=Battery Heatmap
+                    property bool syncZoom: false  // sync chart zoom range to heatmap
                     property int rawLogTotalLines: 0
                     property int rawLogTargetLine: 0  // line to scroll to when syncing
 
@@ -5080,8 +5081,9 @@ ApplicationWindow {
                             property bool showStatsOverlay: false
                             property bool showAnomalies: false
                             property var anomalyRanges: []
-                            property string chartMode: "line"  // "line" or "histogram"
+                            property string chartMode: "line"  // "line", "histogram", or "scatter"
                             property var histogramData: null    // {bins:[{lo,hi,count}], mean, std, total, name, unit}
+                            property var scatterData: null      // {x:[], y:[], r, slope, intercept, name_x, name_y, ...}
                             property int xAxisMode: 0   // 0=seconds offset, 1=timestamp
                             property real chartT0: 0    // base timestamp (total seconds)
 
@@ -5273,6 +5275,35 @@ ApplicationWindow {
                                 vyMax = maxCount * 1.1
                                 dxMin = vxMin; dxMax = vxMax
                                 dyMin = 0; dyMax = vyMax
+                                chartCanvas.requestPaint()
+                            }
+
+                            function _loadScatter() {
+                                if (!graphManager || panel.graphId === "" || selectedCols.length < 2) {
+                                    scatterData = null; return
+                                }
+                                var raw = graphManager.get1553Correlation(
+                                    panel.graphId,
+                                    JSON.stringify(selectedCols[0]),
+                                    JSON.stringify(selectedCols[1]))
+                                if (raw === "{}") { scatterData = null; return }
+                                var d = JSON.parse(raw)
+                                scatterData = d
+                                // Set viewport to data range
+                                var xArr = d.x, yArr = d.y
+                                var xMin = xArr[0], xMax = xArr[0], yMin2 = yArr[0], yMax2 = yArr[0]
+                                for (var i = 1; i < xArr.length; i++) {
+                                    if (xArr[i] < xMin) xMin = xArr[i]
+                                    if (xArr[i] > xMax) xMax = xArr[i]
+                                    if (yArr[i] < yMin2) yMin2 = yArr[i]
+                                    if (yArr[i] > yMax2) yMax2 = yArr[i]
+                                }
+                                var xPad = (xMax - xMin) * 0.05 || 1
+                                var yPad = (yMax2 - yMin2) * 0.05 || 1
+                                vxMin = xMin - xPad; vxMax = xMax + xPad
+                                vyMin = yMin2 - yPad; vyMax = yMax2 + yPad
+                                dxMin = vxMin; dxMax = vxMax
+                                dyMin = vyMin; dyMax = vyMax
                                 chartCanvas.requestPaint()
                             }
 
@@ -5556,7 +5587,8 @@ ApplicationWindow {
                                                     ctx.strokeStyle = gridColor
                                                     ctx.beginPath(); ctx.moveTo(px, mt); ctx.lineTo(px, mt + ph); ctx.stroke()
                                                 }
-                                                var xLabel = chartsView.xAxisMode === 1 ? _fmtTimestamp(xx) : (_fmtAxis(xx) + "s")
+                                                var xLabel = chartsView.chartMode === "histogram" ? _fmtAxis(xx) :
+                                                             (chartsView.xAxisMode === 1 ? _fmtTimestamp(xx) : (_fmtAxis(xx) + "s"))
                                                 ctx.fillText(xLabel, px, mt + ph + 4)
                                             }
 
@@ -5572,6 +5604,8 @@ ApplicationWindow {
                                             ctx.clip()
 
                                             // ── Anomaly highlight bands ──
+                                            if (chartsView.chartMode === "line") {
+
                                             if (chartsView.showAnomalies && chartsView.anomalyRanges.length > 0) {
                                                 ctx.fillStyle = "rgba(239, 68, 68, 0.12)"
                                                 for (var ai = 0; ai < chartsView.anomalyRanges.length; ai++) {
@@ -5680,6 +5714,113 @@ ApplicationWindow {
                                                 ctx.textBaseline = "bottom"
                                                 ctx.fillText(thrTxt, ml + pw - 6, ty - 3)
                                             }
+
+                                            } else if (chartsView.chartMode === "histogram") {
+                                            // ── Histogram bars ──
+                                            var hd = chartsView.histogramData
+                                            if (hd && hd.bins) {
+                                                var hBins = hd.bins
+                                                var hColor = (series.length > 0 ? series[0].color : "#3b82f6")
+                                                for (var bi = 0; bi < hBins.length; bi++) {
+                                                    var b = hBins[bi]
+                                                    var bx1 = ml + ((b.lo - vxMin) / xRange) * pw
+                                                    var bx2 = ml + ((b.hi - vxMin) / xRange) * pw
+                                                    var bh = (b.count / (vyMax || 1)) * ph
+                                                    var by = mt + ph - bh
+                                                    // Fill bar
+                                                    ctx.fillStyle = hColor + "60"
+                                                    ctx.fillRect(bx1 + 0.5, by, Math.max(bx2 - bx1 - 1, 1), bh)
+                                                    // Border
+                                                    ctx.strokeStyle = hColor
+                                                    ctx.lineWidth = 1
+                                                    ctx.strokeRect(bx1 + 0.5, by, Math.max(bx2 - bx1 - 1, 1), bh)
+                                                }
+                                                // Mean line
+                                                var meanX = ml + ((hd.mean - vxMin) / xRange) * pw
+                                                ctx.strokeStyle = "#ef4444"
+                                                ctx.lineWidth = 2
+                                                ctx.setLineDash([6, 3])
+                                                ctx.beginPath(); ctx.moveTo(meanX, mt); ctx.lineTo(meanX, mt + ph); ctx.stroke()
+                                                ctx.setLineDash([])
+                                                // Mean label
+                                                ctx.font = "bold 10px Consolas"
+                                                ctx.fillStyle = "#ef4444"
+                                                ctx.textAlign = "left"; ctx.textBaseline = "bottom"
+                                                ctx.fillText("μ=" + _fmtAxis(hd.mean), meanX + 5, mt + 15)
+                                                // ±1σ shading
+                                                if (hd.std > 0) {
+                                                    var s1L = ml + ((hd.mean - hd.std - vxMin) / xRange) * pw
+                                                    var s1R = ml + ((hd.mean + hd.std - vxMin) / xRange) * pw
+                                                    ctx.fillStyle = "#f59e0b18"
+                                                    ctx.fillRect(s1L, mt, s1R - s1L, ph)
+                                                    ctx.strokeStyle = "#f59e0b60"
+                                                    ctx.lineWidth = 1
+                                                    ctx.setLineDash([3, 3])
+                                                    ctx.beginPath(); ctx.moveTo(s1L, mt); ctx.lineTo(s1L, mt + ph); ctx.stroke()
+                                                    ctx.beginPath(); ctx.moveTo(s1R, mt); ctx.lineTo(s1R, mt + ph); ctx.stroke()
+                                                    ctx.setLineDash([])
+                                                    // σ labels
+                                                    ctx.font = "9px Consolas"
+                                                    ctx.fillStyle = "#f59e0b"
+                                                    ctx.textAlign = "center"; ctx.textBaseline = "top"
+                                                    ctx.fillText("-σ", s1L, mt + ph + 4)
+                                                    ctx.fillText("+σ", s1R, mt + ph + 4)
+                                                }
+                                                // Info badge
+                                                ctx.font = "10px Consolas"
+                                                ctx.fillStyle = (colors.textSecondary || "#94a3b8")
+                                                ctx.textAlign = "right"; ctx.textBaseline = "top"
+                                                var infoTxt = (hd.name || "") + "  N=" + hd.total + "  σ=" + _fmtAxis(hd.std) + (hd.unit ? " [" + hd.unit + "]" : "")
+                                                ctx.fillText(infoTxt, ml + pw - 6, mt + 6)
+                                            }
+                                            } else if (chartsView.chartMode === "scatter") {
+                                            // ── Scatter plot ──
+                                            var sd = chartsView.scatterData
+                                            if (sd && sd.x && sd.y) {
+                                                var sx2 = sd.x, sy2 = sd.y
+                                                var dotColor = (series.length > 0 ? series[0].color : "#3b82f6")
+                                                ctx.fillStyle = dotColor + "90"
+                                                var dotR = sd.x.length > 2000 ? 1.5 : (sd.x.length > 500 ? 2 : 3)
+                                                for (var di = 0; di < sx2.length; di++) {
+                                                    var dx2 = ml + ((sx2[di] - vxMin) / xRange) * pw
+                                                    var dy2 = mt + ph - ((sy2[di] - vyMin) / yRange) * ph
+                                                    ctx.beginPath()
+                                                    ctx.arc(dx2, dy2, dotR, 0, 2 * Math.PI)
+                                                    ctx.fill()
+                                                }
+                                                // Regression line
+                                                var regY1 = sd.slope * vxMin + sd.intercept
+                                                var regY2 = sd.slope * vxMax + sd.intercept
+                                                var ry1s = mt + ph - ((regY1 - vyMin) / yRange) * ph
+                                                var ry2s = mt + ph - ((regY2 - vyMin) / yRange) * ph
+                                                ctx.strokeStyle = "#ef4444"
+                                                ctx.lineWidth = 1.5
+                                                ctx.setLineDash([6, 4])
+                                                ctx.beginPath(); ctx.moveTo(ml, ry1s); ctx.lineTo(ml + pw, ry2s); ctx.stroke()
+                                                ctx.setLineDash([])
+                                                // Labels
+                                                ctx.font = "bold 10px Consolas"
+                                                ctx.fillStyle = "#ef4444"
+                                                ctx.textAlign = "right"; ctx.textBaseline = "top"
+                                                var r2 = sd.r * sd.r
+                                                ctx.fillText("r=" + sd.r.toFixed(4) + "  r²=" + r2.toFixed(4), ml + pw - 6, mt + 6)
+                                                ctx.font = "10px Consolas"
+                                                ctx.fillStyle = (colors.textSecondary || "#94a3b8")
+                                                ctx.fillText("y=" + _fmtAxis(sd.slope) + "x + " + _fmtAxis(sd.intercept) + "  N=" + sd.n, ml + pw - 6, mt + 20)
+                                                // Axis names
+                                                ctx.fillStyle = (colors.textSecondary || "#94a3b8") + "d0"
+                                                ctx.textAlign = "center"; ctx.textBaseline = "top"
+                                                var xName = (sd.name_x || "X") + (sd.unit_x ? " [" + sd.unit_x + "]" : "")
+                                                ctx.fillText(xName, ml + pw / 2, mt + ph + 18)
+                                                ctx.save()
+                                                ctx.translate(ml - 36, mt + ph / 2)
+                                                ctx.rotate(-Math.PI / 2)
+                                                ctx.textAlign = "center"; ctx.textBaseline = "middle"
+                                                var yName = (sd.name_y || "Y") + (sd.unit_y ? " [" + sd.unit_y + "]" : "")
+                                                ctx.fillText(yName, 0, 0)
+                                                ctx.restore()
+                                            }
+                                            } // end chartMode branches
 
                                             ctx.restore()
                                         }
@@ -6151,6 +6292,38 @@ ApplicationWindow {
                                                 else { chartsView.anomalyRanges = []; chartCanvas.requestPaint() }
                                             }
                                         }
+                                        MenuItem {
+                                            text: chartsView.chartMode === "histogram" ? "Ver línea temporal" : "Ver distribución"
+                                            icon.source: iconSource("fa5s.chart-area", colors.text || "#e2e8f0", 14)
+                                            enabled: chartsView.chartReady && chartsView.chartMode !== "scatter"
+                                            onTriggered: {
+                                                if (chartsView.chartMode === "histogram") {
+                                                    chartsView.chartMode = "line"
+                                                    chartsView.histogramData = null
+                                                    chartsView.resetView()
+                                                    chartsView.doPlot()
+                                                } else {
+                                                    chartsView.chartMode = "histogram"
+                                                    chartsView._loadHistogram()
+                                                }
+                                            }
+                                        }
+                                        MenuItem {
+                                            text: chartsView.chartMode === "scatter" ? "Ver línea temporal" : "Correlación (scatter)"
+                                            icon.source: iconSource("fa5s.braille", colors.text || "#e2e8f0", 14)
+                                            enabled: chartsView.chartReady && chartsView.selectedCols.length >= 2 && chartsView.chartMode !== "histogram"
+                                            onTriggered: {
+                                                if (chartsView.chartMode === "scatter") {
+                                                    chartsView.chartMode = "line"
+                                                    chartsView.scatterData = null
+                                                    chartsView.resetView()
+                                                    chartsView.doPlot()
+                                                } else {
+                                                    chartsView.chartMode = "scatter"
+                                                    chartsView._loadScatter()
+                                                }
+                                            }
+                                        }
 
                                         MenuSeparator {}
 
@@ -6250,6 +6423,12 @@ ApplicationWindow {
                                 if (visible && !heatData) loadHeatmap()
                             }
 
+                            Connections {
+                                target: chartsView
+                                function onVxMinChanged() { if (bus1553Container.syncZoom) heatmapCanvas.requestPaint() }
+                                function onVxMaxChanged() { if (bus1553Container.syncZoom) heatmapCanvas.requestPaint() }
+                            }
+
                             // ── Field selector bar ──
                             Rectangle {
                                 id: heatToolbar
@@ -6306,6 +6485,31 @@ ApplicationWindow {
                                         color: colors.textSecondary || "#94a3b8"
                                         font.pixelSize: 10; font.family: "Consolas"
                                     }
+
+                                    Item { Layout.preferredWidth: 8 }
+
+                                    // Zoom sync toggle
+                                    Rectangle {
+                                        width: syncLbl.implicitWidth + 20; height: 26; radius: 6
+                                        color: bus1553Container.syncZoom
+                                            ? (colors.accent || "#06b6d4") + "30"
+                                            : syncMA.containsMouse ? (colors.hover || "#334155") : "transparent"
+                                        border.color: bus1553Container.syncZoom ? (colors.accent || "#06b6d4") : (colors.border || "#334155")
+                                        border.width: 1
+                                        Text {
+                                            id: syncLbl; anchors.centerIn: parent
+                                            text: "Sync Zoom"
+                                            color: bus1553Container.syncZoom ? (colors.accent || "#06b6d4") : (colors.textSecondary || "#94a3b8")
+                                            font.pixelSize: 10; font.bold: bus1553Container.syncZoom
+                                        }
+                                        MouseArea {
+                                            id: syncMA; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                bus1553Container.syncZoom = !bus1553Container.syncZoom
+                                                heatmapCanvas.requestPaint()
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
@@ -6338,21 +6542,37 @@ ApplicationWindow {
                                     var vmax = d.vmax
                                     var vrange = vmax - vmin || 1
 
+                                    // Zoom sync: filter columns to chart viewport
+                                    var colStart = 0, colEnd = nCols - 1
+                                    if (bus1553Container.syncZoom && chartsView.chartReady) {
+                                        var syncXMin = chartsView.vxMin
+                                        var syncXMax = chartsView.vxMax
+                                        // Binary search for start
+                                        var lo = 0, hi = nCols - 1
+                                        while (lo < hi) { var m = (lo + hi) >> 1; if (d.times[m] < syncXMin) lo = m + 1; else hi = m }
+                                        colStart = Math.max(0, lo - 1)
+                                        lo = colStart; hi = nCols - 1
+                                        while (lo < hi) { var m2 = (lo + hi + 1) >> 1; if (d.times[m2] > syncXMax) hi = m2 - 1; else lo = m2 }
+                                        colEnd = Math.min(nCols - 1, hi + 1)
+                                    }
+                                    var visCols = colEnd - colStart + 1
+                                    if (visCols < 1) visCols = 1
+
                                     // Layout: margins for labels
                                     var leftM = 50, topM = 10, rightM = 60, bottomM = 30
                                     var plotW = w - leftM - rightM
                                     var plotH = h - topM - bottomM
-                                    var cellW = plotW / nCols
+                                    var cellW = plotW / visCols
                                     var cellH = plotH / nRows
 
                                     // Draw cells
                                     for (var r = 0; r < nRows; r++) {
-                                        for (var c = 0; c < nCols; c++) {
+                                        for (var c = colStart; c <= colEnd; c++) {
                                             var val = d.data[r][c]
                                             var norm = (val - vmin) / vrange
                                             norm = Math.max(0, Math.min(1, norm))
                                             ctx.fillStyle = heatColor(norm)
-                                            ctx.fillRect(leftM + c * cellW, topM + r * cellH, Math.ceil(cellW) + 1, Math.ceil(cellH) + 1)
+                                            ctx.fillRect(leftM + (c - colStart) * cellW, topM + r * cellH, Math.ceil(cellW) + 1, Math.ceil(cellH) + 1)
                                         }
                                     }
 
@@ -6370,12 +6590,12 @@ ApplicationWindow {
                                     ctx.textAlign = "center"
                                     ctx.textBaseline = "top"
                                     var xLabels = Math.max(1, Math.floor(plotW / 60))
-                                    var xStep = Math.max(1, Math.floor(nCols / xLabels))
-                                    for (var c2 = 0; c2 < nCols; c2 += xStep) {
+                                    var xStep2 = Math.max(1, Math.floor(visCols / xLabels))
+                                    for (var c2 = colStart; c2 <= colEnd; c2 += xStep2) {
                                         var t = d.times[c2]
                                         var tMin = Math.floor(t / 60)
                                         var tSec = Math.floor(t % 60)
-                                        ctx.fillText(tMin + ":" + (tSec < 10 ? "0" : "") + tSec, leftM + c2 * cellW + cellW / 2, topM + plotH + 4)
+                                        ctx.fillText(tMin + ":" + (tSec < 10 ? "0" : "") + tSec, leftM + (c2 - colStart) * cellW + cellW / 2, topM + plotH + 4)
                                     }
 
                                     // Color bar legend
@@ -6435,16 +6655,28 @@ ApplicationWindow {
 
                                     var nCols = d.times.length
                                     var nRows = d.modules
+                                    // Compute visible range (same as onPaint)
+                                    var colStart = 0, colEnd = nCols - 1
+                                    if (bus1553Container.syncZoom && chartsView.chartReady) {
+                                        var sxMin = chartsView.vxMin, sxMax = chartsView.vxMax
+                                        var lo = 0, hi = nCols - 1
+                                        while (lo < hi) { var m = (lo + hi) >> 1; if (d.times[m] < sxMin) lo = m + 1; else hi = m }
+                                        colStart = Math.max(0, lo - 1)
+                                        lo = colStart; hi = nCols - 1
+                                        while (lo < hi) { var m2 = (lo + hi + 1) >> 1; if (d.times[m2] > sxMax) hi = m2 - 1; else lo = m2 }
+                                        colEnd = Math.min(nCols - 1, hi + 1)
+                                    }
+                                    var visCols = Math.max(1, colEnd - colStart + 1)
                                     var leftM = 50, topM = 10, rightM = 60, bottomM = 30
                                     var plotW = heatmapCanvas.width - leftM - rightM
                                     var plotH = heatmapCanvas.height - topM - bottomM
-                                    var cellW = plotW / nCols
+                                    var cellW = plotW / visCols
                                     var cellH = plotH / nRows
 
-                                    var col = Math.floor((mouse.x - leftM) / cellW)
+                                    var col = colStart + Math.floor((mouse.x - leftM) / cellW)
                                     var row = Math.floor((mouse.y - topM) / cellH)
 
-                                    if (col < 0 || col >= nCols || row < 0 || row >= nRows) {
+                                    if (col < colStart || col > colEnd || row < 0 || row >= nRows) {
                                         heatTooltip.visible = false
                                         return
                                     }

@@ -3422,6 +3422,86 @@ class GraphManager(QObject):
             "unit": series.get("unit", ""),
         })
 
+    @Slot(str, str, str, result=str)
+    def get1553Correlation(self, graph_id: str, col_x_json: str,
+                           col_y_json: str) -> str:
+        """Compute scatter data + linear regression for two columns.
+        Returns JSON: {x:[], y:[], r, slope, intercept, name_x, name_y, unit_x, unit_y}"""
+        meta = self._meta.get(graph_id, {})
+        log_file = meta.get("log_file", "")
+        if not log_file:
+            return "{}"
+        col_x = json.loads(col_x_json)
+        col_y = json.loads(col_y_json)
+
+        data_x = self._load_1553_data(log_file, [col_x])
+        data_y = self._load_1553_data(log_file, [col_y])
+        sx = data_x.get("series", [])
+        sy_list = data_y.get("series", [])
+        if not sx or not sy_list:
+            return "{}"
+        s_x = sx[0]
+        s_y = sy_list[0]
+        x_time = data_x.get("x", [])
+        y_time = data_y.get("x", [])
+        x_vals = s_x.get("y", [])
+        y_vals = s_y.get("y", [])
+        # Align by time — build time→value maps, match common times
+        # Use nearest-neighbor matching within tolerance
+        if not x_vals or not y_vals:
+            return "{}"
+        # Build index for y_time
+        import bisect
+        tol = 0.05  # 50ms tolerance
+        paired_x = []
+        paired_y = []
+        for i, tx in enumerate(x_time):
+            idx = bisect.bisect_left(y_time, tx - tol)
+            if idx < len(y_time) and abs(y_time[idx] - tx) <= tol:
+                vx = x_vals[i]
+                vy = y_vals[idx]
+                if vx == vx and vy == vy:  # skip NaN
+                    paired_x.append(vx)
+                    paired_y.append(vy)
+        n = len(paired_x)
+        if n < 2:
+            return "{}"
+        # Downsample for rendering (max 4000 points)
+        if n > 4000:
+            step = n / 4000
+            dx = [paired_x[int(i * step)] for i in range(4000)]
+            dy = [paired_y[int(i * step)] for i in range(4000)]
+        else:
+            dx, dy = paired_x, paired_y
+        # Linear regression
+        sx_sum = sum(paired_x)
+        sy_sum = sum(paired_y)
+        sxy = sum(a * b for a, b in zip(paired_x, paired_y))
+        sx2 = sum(a * a for a in paired_x)
+        sy2 = sum(b * b for b in paired_y)
+        mean_x = sx_sum / n
+        mean_y = sy_sum / n
+        denom = sx2 - (sx_sum ** 2) / n
+        slope = (sxy - sx_sum * sy_sum / n) / denom if denom else 0
+        intercept = mean_y - slope * mean_x
+        # Pearson r
+        num = n * sxy - sx_sum * sy_sum
+        d1 = (n * sx2 - sx_sum ** 2) ** 0.5
+        d2 = (n * sy2 - sy_sum ** 2) ** 0.5
+        r = num / (d1 * d2) if d1 and d2 else 0
+        return json.dumps({
+            "x": [round(v, 6) for v in dx],
+            "y": [round(v, 6) for v in dy],
+            "r": round(r, 6),
+            "slope": round(slope, 6),
+            "intercept": round(intercept, 6),
+            "name_x": s_x.get("name", ""),
+            "name_y": s_y.get("name", ""),
+            "unit_x": s_x.get("unit", ""),
+            "unit_y": s_y.get("unit", ""),
+            "n": n,
+        })
+
     @Slot(str, str, int, result=str)
     def get1553ChartData(self, graph_id: str, columns_json: str,
                          max_points: int = 4000):
