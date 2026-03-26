@@ -850,6 +850,8 @@ ApplicationWindow {
             property string xUnit: ""
             property string yUnit: ""
             property bool showUnits: true
+            property int xAxisMode: 0   // 0=seconds, 1=timestamp
+            property bool snapCrosshair: true  // true=snap to nearest point
 
             // Zoom state (NaN = auto / full range)
             property real zoomXMin: NaN
@@ -1168,6 +1170,12 @@ ApplicationWindow {
                     }
                 }
                 MenuItem {
+                    text: panel.xAxisMode === 0 ? "Eje X \u2192 Timestamp" : "Eje X \u2192 Segundos"
+                    onTriggered: { panel.xAxisMode = panel.xAxisMode === 0 ? 1 : 0; panelGraphImage.refreshGraph() }
+                    background: Rectangle { color: parent.highlighted ? (colors.hover || "#334155") : "transparent"; radius: 6 }
+                    contentItem: Text { text: parent.text; color: colors.text || "#e2e8f0"; font.pixelSize: 13; leftPadding: 8 }
+                }
+                MenuItem {
                     text: panel.showUnits ? tr("hide_units") : tr("show_units")
                     enabled: panel.xUnit !== "" || panel.yUnit !== ""
                     onTriggered: { panel.showUnits = !panel.showUnits; panelGraphImage.refreshGraph() }
@@ -1177,6 +1185,12 @@ ApplicationWindow {
                         color: parent.enabled ? (colors.text || "#e2e8f0") : (colors.textSecondary || "#94a3b8")
                         font.pixelSize: 13; leftPadding: 8
                     }
+                }
+                MenuItem {
+                    text: panel.snapCrosshair ? "Puntero libre" : "Seguir gráfica"
+                    onTriggered: panel.snapCrosshair = !panel.snapCrosshair
+                    background: Rectangle { color: parent.highlighted ? (colors.hover || "#334155") : "transparent"; radius: 6 }
+                    contentItem: Text { text: parent.text; color: colors.text || "#e2e8f0"; font.pixelSize: 13; leftPadding: 8 }
                 }
                 MenuSeparator {
                     contentItem: Rectangle { implicitHeight: 1; color: colors.border || "#334155" }
@@ -1530,8 +1544,9 @@ ApplicationWindow {
 
                             var xl = (panel.showUnits && panel.xUnit) ? panel.xUnit.replace(/ /g, "_") : "nolabel"
                             var yl = (panel.showUnits && panel.yUnit) ? panel.yUnit.replace(/ /g, "_") : "nolabel"
+                            var xm = panel.xAxisMode
 
-                            return "image://graphs/" + ids + "/" + bg + "/" + grid + "/" + line + "/" + txt + "/" + t + "/" + tp + "/" + zoom + "/" + xl + "/" + yl + "/" + cacheBust
+                            return "image://graphs/" + ids + "/" + bg + "/" + grid + "/" + line + "/" + txt + "/" + t + "/" + tp + "/" + zoom + "/" + xl + "/" + yl + "/" + xm + "/" + cacheBust
                         }
 
                         function refreshGraph() {
@@ -1702,22 +1717,34 @@ ApplicationWindow {
                             var plotNormX = (normX - panelGraphImage.plotLeft) / (panelGraphImage.plotRight - panelGraphImage.plotLeft)
                             var plotNormY = (normY - panelGraphImage.plotTop) / (panelGraphImage.plotBottom - panelGraphImage.plotTop)
 
-                            var result = graphWidgetProvider.getNearestPoint(
-                                panel.graphId, plotNormX, plotNormY,
-                                panel.zoomXMin, panel.zoomXMax,
-                                panel.zoomYMin, panel.zoomYMax
-                            )
-                            if (result === "") { tooltipVisible = false; return }
-                            var pt = JSON.parse(result)
-                            // Position tooltip at the data point's screen location
-                            var screenFracX = panelGraphImage.plotLeft + pt.px * (panelGraphImage.plotRight - panelGraphImage.plotLeft)
-                            var screenFracY = panelGraphImage.plotTop + pt.py * (panelGraphImage.plotBottom - panelGraphImage.plotTop)
-                            tooltipX = imgOffX + screenFracX * pw
-                            tooltipY = imgOffY + screenFracY * ph
-                            var xLabel = (panel.showUnits && panel.xUnit) ? panel.xUnit : "X"
-                            var yLabel = (panel.showUnits && panel.yUnit) ? panel.yUnit : "Y"
-                            dataXText = xLabel + ": " + pt.x
-                            dataYText = yLabel + ": " + pt.y
+                            if (panel.snapCrosshair) {
+                                // Snap to nearest data point
+                                var result = graphWidgetProvider.getNearestPoint(
+                                    panel.graphId, plotNormX, plotNormY,
+                                    panel.zoomXMin, panel.zoomXMax,
+                                    panel.zoomYMin, panel.zoomYMax
+                                )
+                                if (result === "") { tooltipVisible = false; return }
+                                var pt = JSON.parse(result)
+                                var screenFracX = panelGraphImage.plotLeft + pt.px * (panelGraphImage.plotRight - panelGraphImage.plotLeft)
+                                var screenFracY = panelGraphImage.plotTop + pt.py * (panelGraphImage.plotBottom - panelGraphImage.plotTop)
+                                tooltipX = imgOffX + screenFracX * pw
+                                tooltipY = imgOffY + screenFracY * ph
+                                var xLabel = (panel.showUnits && panel.xUnit) ? panel.xUnit : "X"
+                                var yLabel = (panel.showUnits && panel.yUnit) ? panel.yUnit : "Y"
+                                dataXText = xLabel + ": " + pt.x
+                                dataYText = yLabel + ": " + pt.y
+                            } else {
+                                // Free pointer — show data coords at mouse position
+                                tooltipX = mouse.x
+                                tooltipY = mouse.y
+                                var dataX = panel.zoomXMin + plotNormX * (panel.zoomXMax - panel.zoomXMin)
+                                var dataY = panel.zoomYMax - plotNormY * (panel.zoomYMax - panel.zoomYMin)
+                                var xLabel2 = (panel.showUnits && panel.xUnit) ? panel.xUnit : "X"
+                                var yLabel2 = (panel.showUnits && panel.yUnit) ? panel.yUnit : "Y"
+                                dataXText = xLabel2 + ": " + dataX.toFixed(4)
+                                dataYText = yLabel2 + ": " + dataY.toFixed(4)
+                            }
                             tooltipText = dataXText + "\n" + dataYText
                             tooltipVisible = true
                         }
@@ -2722,7 +2749,7 @@ ApplicationWindow {
                                                         { label: "V drop",     value: st.v_drop.toFixed(1) + " mV",  color: "#22d3ee" },
                                                         { label: "SoC drop",   value: st.soc_drop.toFixed(1) + " %", color: "#4ade80" },
                                                         { label: "T rise",     value: st.t_rise.toFixed(1) + " \u00B0C", color: "#fb923c" },
-                                                        { label: "Weakest",    value: "M" + st.weakest_module,       color: "#f87171" },
+                                                        { label: "Weakest",    value: "B" + st.weakest_module,       color: "#f87171" },
                                                         { label: "Cycles",     value: st.total_cycles.toString(),    color: "#a78bfa" }
                                                     ]
                                                 }
@@ -3638,7 +3665,7 @@ ApplicationWindow {
                                                     Column {
                                                         visible: bitMapContent.wordMode
                                                         width: parent.width
-                                                        spacing: 2
+                                                        spacing: 6
 
                                                         Repeater {
                                                             model: bitMapContent.bmData ? bitMapContent.bmData.words.length : 0
@@ -3647,7 +3674,7 @@ ApplicationWindow {
                                                                 id: wordCard
                                                                 required property int index
                                                                 width: parent.width
-                                                                implicitHeight: wordCardCol.implicitHeight + 8
+                                                                implicitHeight: wordCardCol.implicitHeight + 14
                                                                 radius: 6
                                                                 color: (colors.surface || "#282840") + "80"
                                                                 border.color: (colors.border || "#334155") + "40"
@@ -3660,23 +3687,23 @@ ApplicationWindow {
                                                                     id: wordCardCol
                                                                     anchors.left: parent.left; anchors.right: parent.right
                                                                     anchors.top: parent.top
-                                                                    anchors.margins: 4
-                                                                    spacing: 2
+                                                                    anchors.margins: 8
+                                                                    spacing: 4
 
                                                                     // Word header: DWn | hex | binary nibbles
                                                                     Row {
-                                                                        spacing: 8
+                                                                        spacing: 10
                                                                         Text {
                                                                             text: "DW" + wordCard.index
                                                                             color: colors.accent || "#06b6d4"
-                                                                            font.pixelSize: 10; font.bold: true; font.family: "Consolas"
-                                                                            width: 26
+                                                                            font.pixelSize: 12; font.bold: true; font.family: "Consolas"
+                                                                            width: 32
                                                                         }
                                                                         Text {
                                                                             text: wordCard.wordData ? wordCard.wordData.hex : ""
                                                                             color: colors.text || "#e2e8f0"
-                                                                            font.pixelSize: 10; font.bold: true; font.family: "Consolas"
-                                                                            width: 52
+                                                                            font.pixelSize: 12; font.bold: true; font.family: "Consolas"
+                                                                            width: 58
                                                                         }
                                                                         // Binary with nibble separators
                                                                         Text {
@@ -3694,14 +3721,14 @@ ApplicationWindow {
                                                                                 }
                                                                                 return s
                                                                             }
-                                                                            color: (colors.textSecondary || "#94a3b8") + "90"
-                                                                            font.pixelSize: 9; font.family: "Consolas"
+                                                                            color: (colors.textSecondary || "#94a3b8") + "B0"
+                                                                            font.pixelSize: 11; font.family: "Consolas"
                                                                         }
                                                                     }
 
                                                                     // Segmented register bar (16 bits wide)
                                                                     Item {
-                                                                        width: parent.width; height: 14
+                                                                        width: parent.width; height: 38
 
                                                                         // Build segments from fields
                                                                         Repeater {
@@ -3713,7 +3740,7 @@ ApplicationWindow {
                                                                                 property real unitW: (parent.width - 4) / 16
                                                                                 x: 2 + modelData.localStart * unitW
                                                                                 width: (modelData.localEnd - modelData.localStart) * unitW
-                                                                                height: 12; y: 1; radius: 2
+                                                                                height: 22; y: 1; radius: 3
                                                                                 color: modelData.suppressed ? "#6b728040"
                                                                                      : modelData.isActive ? modelData.color + "A0"
                                                                                      : modelData.color + "50"
@@ -3724,13 +3751,13 @@ ApplicationWindow {
                                                                                     anchors.centerIn: parent
                                                                                     text: {
                                                                                         var span = modelData.localEnd - modelData.localStart
-                                                                                        if (span <= 2) return ""
+                                                                                        if (span <= 1) return ""
                                                                                         var n = modelData.name
-                                                                                        var maxChars = Math.floor(span * parent.unitW / 5.5)
+                                                                                        var maxChars = Math.floor(span * parent.unitW / 6.5)
                                                                                         return n.length > maxChars ? n.substring(0, maxChars - 1) + "\u2026" : n
                                                                                     }
-                                                                                    color: modelData.suppressed ? "#6b7280" : "#e0e0e0"
-                                                                                    font.pixelSize: 7; font.family: "Consolas"
+                                                                                    color: modelData.suppressed ? "#6b7280" : "#f0f0f0"
+                                                                                    font.pixelSize: 9; font.family: "Consolas"
                                                                                     font.bold: modelData.isActive
                                                                                 }
                                                                             }
@@ -3745,8 +3772,8 @@ ApplicationWindow {
                                                                                     required property int index
                                                                                     width: (parent.parent.width - 4) / 16
                                                                                     text: index.toString()
-                                                                                    color: (colors.textSecondary || "#94a3b8") + "40"
-                                                                                    font.pixelSize: 6; font.family: "Consolas"
+                                                                                    color: (colors.textSecondary || "#94a3b8") + "80"
+                                                                                    font.pixelSize: 9; font.family: "Consolas"
                                                                                     horizontalAlignment: Text.AlignHCenter
                                                                                 }
                                                                             }
@@ -3760,12 +3787,12 @@ ApplicationWindow {
                                                                         Row {
                                                                             required property var modelData
                                                                             required property int index
-                                                                            spacing: 6
-                                                                            height: 14
+                                                                            spacing: 8
+                                                                            height: 20
 
                                                                             // Color swatch
                                                                             Rectangle {
-                                                                                width: 8; height: 8; radius: 2
+                                                                                width: 10; height: 10; radius: 3
                                                                                 color: modelData.suppressed ? "#6b7280" : modelData.color
                                                                                 opacity: modelData.isActive ? 1.0 : 0.6
                                                                                 anchors.verticalCenter: parent.verticalCenter
@@ -3774,9 +3801,9 @@ ApplicationWindow {
                                                                             // Bit range
                                                                             Text {
                                                                                 text: "[" + modelData.localStart + ":" + (modelData.localEnd - 1) + "]"
-                                                                                color: (colors.textSecondary || "#94a3b8") + "80"
-                                                                                font.pixelSize: 8; font.family: "Consolas"
-                                                                                width: 36
+                                                                                color: (colors.textSecondary || "#94a3b8") + "A0"
+                                                                                font.pixelSize: 10; font.family: "Consolas"
+                                                                                width: 42
                                                                                 anchors.verticalCenter: parent.verticalCenter
                                                                             }
 
@@ -3785,9 +3812,9 @@ ApplicationWindow {
                                                                                 text: modelData.name
                                                                                 color: modelData.isActive ? (colors.text || "#e2e8f0")
                                                                                      : (colors.textSecondary || "#94a3b8") + "C0"
-                                                                                font.pixelSize: 9; font.family: "Consolas"
+                                                                                font.pixelSize: 11; font.family: "Consolas"
                                                                                 font.bold: modelData.isActive
-                                                                                width: 175; elide: Text.ElideRight
+                                                                                width: 200; elide: Text.ElideRight
                                                                                 anchors.verticalCenter: parent.verticalCenter
                                                                             }
 
@@ -3799,7 +3826,7 @@ ApplicationWindow {
                                                                                      : modelData.type === "flag" ? "#10b981"
                                                                                      : modelData.type === "enum" ? "#c084fc"
                                                                                      : "#22d3ee"
-                                                                                font.pixelSize: 9; font.family: "Consolas"; font.bold: true
+                                                                                font.pixelSize: 11; font.family: "Consolas"; font.bold: true
                                                                                 font.italic: modelData.suppressed || false
                                                                                 anchors.verticalCenter: parent.verticalCenter
                                                                             }
@@ -3807,8 +3834,8 @@ ApplicationWindow {
                                                                             // Raw hex
                                                                             Text {
                                                                                 text: modelData.raw_hex
-                                                                                color: (colors.textSecondary || "#94a3b8") + "60"
-                                                                                font.pixelSize: 8; font.family: "Consolas"
+                                                                                color: (colors.textSecondary || "#94a3b8") + "80"
+                                                                                font.pixelSize: 10; font.family: "Consolas"
                                                                                 anchors.verticalCenter: parent.verticalCenter
                                                                             }
 
@@ -3817,7 +3844,7 @@ ApplicationWindow {
                                                                                 visible: modelData.suppressed
                                                                                 text: "\u26a0 init"
                                                                                 color: "#f59e0b"
-                                                                                font.pixelSize: 7; font.italic: true; font.family: "Consolas"
+                                                                                font.pixelSize: 9; font.italic: true; font.family: "Consolas"
                                                                                 anchors.verticalCenter: parent.verticalCenter
                                                                             }
                                                                         }
@@ -4922,7 +4949,7 @@ ApplicationWindow {
                                                                 Column {
                                                                     anchors.fill: parent; anchors.margins: 4; spacing: 2
                                                                     Text {
-                                                                        text: "\u26A1 F19 — Get All Cell Info  (FBK 0x13)  ·  24 Modules \u00D7 5 Words"
+                                                                        text: "\u26A1 F19 — Get All Cell Info  (FBK 0x13)  ·  24 Baterías \u00D7 5 Words"
                                                                         color: "#facc15"; font.pixelSize: 10; font.family: "Consolas"; font.bold: true
                                                                     }
                                                                     Text {
@@ -4947,7 +4974,7 @@ ApplicationWindow {
                                                                 spacing: 0
                                                                 Rectangle {
                                                                     width: 42; height: 32; color: "transparent"
-                                                                    Text { anchors.centerIn: parent; text: "Mod"; color: "#94a3b8"; font.pixelSize: 9; font.family: "Consolas"; font.bold: true }
+                                                                    Text { anchors.centerIn: parent; text: "Bat"; color: "#94a3b8"; font.pixelSize: 9; font.family: "Consolas"; font.bold: true }
                                                                 }
                                                                 Repeater {
                                                                     model: decodePanel.decodeData && decodePanel.decodeData.bat_modules && decodePanel.decodeData.bat_modules.length > 0
@@ -5049,6 +5076,14 @@ ApplicationWindow {
                             property bool showGrid: true
                             property bool showLegend: true
                             property bool showCrosshair: true
+                            property bool snapCrosshair: false  // false=free pointer, true=snap to graph
+                            property bool showStatsOverlay: false
+                            property bool showAnomalies: false
+                            property var anomalyRanges: []
+                            property string chartMode: "line"  // "line" or "histogram"
+                            property var histogramData: null    // {bins:[{lo,hi,count}], mean, std, total, name, unit}
+                            property int xAxisMode: 0   // 0=seconds offset, 1=timestamp
+                            property real chartT0: 0    // base timestamp (total seconds)
 
                             // Chart data (loaded once from Python)
                             property var chartX: []
@@ -5156,6 +5191,28 @@ ApplicationWindow {
                                 plotTimer.restart()
                             }
 
+                            function selectSameField(idx) {
+                                // Find the column clicked — extract its field suffix (e.g. "Voltage")
+                                var clicked = null
+                                for (var i = 0; i < allColumns.length; i++) {
+                                    if (allColumns[i].index === idx) { clicked = allColumns[i]; break }
+                                }
+                                if (!clicked || clicked._icd_msg !== "bat_module") { toggleCol(idx); return }
+                                // Extract field name after last " – " (e.g. "Batería B01 – Voltage" → "Voltage")
+                                var parts = clicked.name.split(" \u2013 ")
+                                var fieldName = parts.length > 1 ? parts[parts.length - 1] : clicked.name
+                                // Select all BAT columns with same field
+                                var cols = []
+                                for (var j = 0; j < allColumns.length; j++) {
+                                    var c = allColumns[j]
+                                    if (c._icd_msg === "bat_module" && c.name.indexOf(fieldName) >= 0)
+                                        cols.push(c.index)
+                                }
+                                selectedCols = cols
+                                rebuildModel()
+                                doPlot()
+                            }
+
                             function doPlot() {
                                 if (selectedCols.length === 0) { chartReady = false; return }
                                 var raw = graphManager.get1553ChartData(
@@ -5164,6 +5221,7 @@ ApplicationWindow {
                                 var d = JSON.parse(raw)
                                 chartX = d.x
                                 chartSeries = d.series
+                                chartT0 = d.t0 || 0
                                 dxMin = d.xmin; dxMax = d.xmax
                                 dyMin = d.ymin; dyMax = d.ymax
                                 vxMin = d.xmin; vxMax = d.xmax
@@ -5178,6 +5236,43 @@ ApplicationWindow {
                                         sUnit: d.series[i].unit || ""
                                     })
                                 }
+                                chartCanvas.requestPaint()
+                                // Auto-detect anomalies if enabled
+                                if (showAnomalies) _runAnomalyDetection()
+                            }
+
+                            function _runAnomalyDetection() {
+                                if (!graphManager || panel.graphId === "" || selectedCols.length === 0) {
+                                    anomalyRanges = []; return
+                                }
+                                var raw = graphManager.detect1553Anomalies(
+                                    panel.graphId, JSON.stringify(selectedCols), 3.0, 50)
+                                var d = JSON.parse(raw)
+                                anomalyRanges = d.ranges || []
+                                chartCanvas.requestPaint()
+                            }
+
+                            function _loadHistogram() {
+                                if (!graphManager || panel.graphId === "" || selectedCols.length === 0) {
+                                    histogramData = null; return
+                                }
+                                var raw = graphManager.get1553Histogram(
+                                    panel.graphId, JSON.stringify(selectedCols), 60)
+                                if (raw === "{}") { histogramData = null; return }
+                                var d = JSON.parse(raw)
+                                histogramData = d
+                                // Set viewport to histogram range
+                                var bins = d.bins
+                                var maxCount = 0
+                                for (var i = 0; i < bins.length; i++) {
+                                    if (bins[i].count > maxCount) maxCount = bins[i].count
+                                }
+                                vxMin = bins[0].lo
+                                vxMax = bins[bins.length - 1].hi
+                                vyMin = 0
+                                vyMax = maxCount * 1.1
+                                dxMin = vxMin; dxMax = vxMax
+                                dyMin = 0; dyMax = vyMax
                                 chartCanvas.requestPaint()
                             }
 
@@ -5195,6 +5290,40 @@ ApplicationWindow {
 
                             Timer { id: plotTimer; interval: 300; onTriggered: chartsView.doPlot() }
                             ListModel { id: chartLegendModel }
+
+                            // ── Canvas annotations ──
+                            ListModel { id: chartThresholdsModel }  // {y, color, label}
+                            ListModel { id: chartMarkersModel }     // {dataX, mcolor, label}
+                            ListModel { id: chartVAreasModel }      // {x1, x2, acolor}
+                            property int _cNextMarkerIdx: 0
+                            readonly property var _cMarkerColors: ["#ef4444", "#f59e0b", "#10b981", "#3b82f6", "#ec4899", "#8b5cf6"]
+
+                            function addCanvasThreshold() {
+                                var midY = (vyMin + vyMax) / 2
+                                chartThresholdsModel.append({y: midY, color: "#ef4444", label: "Límite"})
+                                chartCanvas.requestPaint()
+                            }
+                            function addCanvasMarker() {
+                                var midX = (vxMin + vxMax) / 2
+                                var c = _cMarkerColors[_cNextMarkerIdx % _cMarkerColors.length]
+                                _cNextMarkerIdx++
+                                chartMarkersModel.append({dataX: midX, mcolor: c, label: ""})
+                                chartCanvas.requestPaint()
+                            }
+                            function addCanvasVArea() {
+                                var range = vxMax - vxMin
+                                var c = _cMarkerColors[_cNextMarkerIdx % _cMarkerColors.length]
+                                _cNextMarkerIdx++
+                                chartVAreasModel.append({x1: vxMin + range * 0.3, x2: vxMin + range * 0.7, acolor: c})
+                                chartCanvas.requestPaint()
+                            }
+                            function clearCanvasAnnotations() {
+                                chartThresholdsModel.clear()
+                                chartMarkersModel.clear()
+                                chartVAreasModel.clear()
+                                _cNextMarkerIdx = 0
+                                chartCanvas.requestPaint()
+                            }
 
                             onVisibleChanged: { if (visible) loadColumns() }
 
@@ -5314,7 +5443,15 @@ ApplicationWindow {
                                                         Text { text: colDel.label; color: colors.text || "#e2e8f0"; font.pixelSize: 10; elide: Text.ElideMiddle; Layout.fillWidth: true }
                                                         Text { visible: colDel.colUnit !== ""; text: colDel.colUnit; color: (colors.textSecondary || "#94a3b8") + "60"; font.pixelSize: 9 }
                                                     }
-                                                    MouseArea { id: colItemMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: chartsView.toggleCol(colDel.colIndex) }
+                                                    MouseArea {
+                                                        id: colItemMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                        onClicked: function(mouse) {
+                                                            if (mouse.modifiers & Qt.ShiftModifier)
+                                                                chartsView.selectSameField(colDel.colIndex)
+                                                            else
+                                                                chartsView.toggleCol(colDel.colIndex)
+                                                        }
+                                                    }
                                                 }
                                             }
                                             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; contentItem: Rectangle { implicitWidth: 3; radius: 1.5; color: colors.textSecondary || "#94a3b8"; opacity: 0.3 } }
@@ -5419,7 +5556,8 @@ ApplicationWindow {
                                                     ctx.strokeStyle = gridColor
                                                     ctx.beginPath(); ctx.moveTo(px, mt); ctx.lineTo(px, mt + ph); ctx.stroke()
                                                 }
-                                                ctx.fillText(_fmtAxis(xx) + "s", px, mt + ph + 4)
+                                                var xLabel = chartsView.xAxisMode === 1 ? _fmtTimestamp(xx) : (_fmtAxis(xx) + "s")
+                                                ctx.fillText(xLabel, px, mt + ph + 4)
                                             }
 
                                             // ── Plot border ──
@@ -5432,6 +5570,26 @@ ApplicationWindow {
                                             ctx.beginPath()
                                             ctx.rect(ml, mt, pw, ph)
                                             ctx.clip()
+
+                                            // ── Anomaly highlight bands ──
+                                            if (chartsView.showAnomalies && chartsView.anomalyRanges.length > 0) {
+                                                ctx.fillStyle = "rgba(239, 68, 68, 0.12)"
+                                                for (var ai = 0; ai < chartsView.anomalyRanges.length; ai++) {
+                                                    var ar = chartsView.anomalyRanges[ai]
+                                                    var alx = ml + ((ar.start_x - vxMin) / xRange) * pw
+                                                    var arx = ml + ((ar.end_x - vxMin) / xRange) * pw
+                                                    var aw = Math.max(arx - alx, 3)
+                                                    ctx.fillRect(alx, mt, aw, ph)
+                                                }
+                                                // Top accent line
+                                                ctx.fillStyle = "rgba(239, 68, 68, 0.5)"
+                                                for (var ai2 = 0; ai2 < chartsView.anomalyRanges.length; ai2++) {
+                                                    var ar2 = chartsView.anomalyRanges[ai2]
+                                                    var alx2 = ml + ((ar2.start_x - vxMin) / xRange) * pw
+                                                    var arx2 = ml + ((ar2.end_x - vxMin) / xRange) * pw
+                                                    ctx.fillRect(alx2, mt, Math.max(arx2 - alx2, 3), 2)
+                                                }
+                                            }
 
                                             for (var si = 0; si < series.length; si++) {
                                                 var s = series[si]
@@ -5459,6 +5617,70 @@ ApplicationWindow {
                                                 }
                                                 ctx.stroke()
                                             }
+
+                                            // ── Vertical areas of interest ──
+                                            for (var va = 0; va < chartVAreasModel.count; va++) {
+                                                var area = chartVAreasModel.get(va)
+                                                var ax1 = ml + ((area.x1 - vxMin) / xRange) * pw
+                                                var ax2 = ml + ((area.x2 - vxMin) / xRange) * pw
+                                                ctx.fillStyle = (area.acolor || "#3b82f6") + "18"
+                                                ctx.fillRect(ax1, mt, ax2 - ax1, ph)
+                                                ctx.strokeStyle = (area.acolor || "#3b82f6") + "60"
+                                                ctx.lineWidth = 1
+                                                ctx.setLineDash([4, 3])
+                                                ctx.beginPath(); ctx.moveTo(ax1, mt); ctx.lineTo(ax1, mt + ph); ctx.stroke()
+                                                ctx.beginPath(); ctx.moveTo(ax2, mt); ctx.lineTo(ax2, mt + ph); ctx.stroke()
+                                                ctx.setLineDash([])
+                                            }
+
+                                            // ── Vertical markers ──
+                                            for (var mk = 0; mk < chartMarkersModel.count; mk++) {
+                                                var marker = chartMarkersModel.get(mk)
+                                                var mx2 = ml + ((marker.dataX - vxMin) / xRange) * pw
+                                                ctx.strokeStyle = marker.mcolor || "#ef4444"
+                                                ctx.lineWidth = 2
+                                                ctx.setLineDash([6, 3])
+                                                ctx.beginPath(); ctx.moveTo(mx2, mt); ctx.lineTo(mx2, mt + ph); ctx.stroke()
+                                                ctx.setLineDash([])
+                                                // Diamond handle at top
+                                                ctx.fillStyle = marker.mcolor || "#ef4444"
+                                                ctx.save()
+                                                ctx.translate(mx2, mt + 1)
+                                                ctx.rotate(Math.PI / 4)
+                                                ctx.fillRect(-5, -5, 10, 10)
+                                                ctx.restore()
+                                                // Label
+                                                if (marker.label) {
+                                                    ctx.font = "bold 9px Consolas"
+                                                    ctx.fillStyle = marker.mcolor || "#ef4444"
+                                                    ctx.textAlign = "left"
+                                                    ctx.textBaseline = "bottom"
+                                                    ctx.fillText(marker.label, mx2 + 6, mt + 16)
+                                                }
+                                            }
+
+                                            // ── Threshold lines (horizontal) ──
+                                            for (var th = 0; th < chartThresholdsModel.count; th++) {
+                                                var thr = chartThresholdsModel.get(th)
+                                                var ty = mt + ph - ((thr.y - vyMin) / yRange) * ph
+                                                if (ty < mt || ty > mt + ph) continue
+                                                ctx.strokeStyle = thr.color || "#ef4444"
+                                                ctx.lineWidth = 1.5
+                                                ctx.setLineDash([6, 4])
+                                                ctx.beginPath(); ctx.moveTo(ml, ty); ctx.lineTo(ml + pw, ty); ctx.stroke()
+                                                ctx.setLineDash([])
+                                                // Label badge
+                                                var thrTxt = (thr.label || "") + " " + _fmtAxis(thr.y)
+                                                ctx.font = "bold 9px Consolas"
+                                                var tw = ctx.measureText(thrTxt).width
+                                                ctx.fillStyle = (thr.color || "#ef4444") + "30"
+                                                ctx.fillRect(ml + pw - tw - 14, ty - 14, tw + 10, 13)
+                                                ctx.fillStyle = thr.color || "#ef4444"
+                                                ctx.textAlign = "right"
+                                                ctx.textBaseline = "bottom"
+                                                ctx.fillText(thrTxt, ml + pw - 6, ty - 3)
+                                            }
+
                                             ctx.restore()
                                         }
 
@@ -5480,6 +5702,23 @@ ApplicationWindow {
                                             if (a >= 100) return v.toFixed(1)
                                             if (a >= 1) return v.toFixed(2)
                                             return v.toPrecision(3)
+                                        }
+
+                                        function _fmtTimestamp(offsetS) {
+                                            var total = chartsView.chartT0 + offsetS
+                                            var days = Math.floor(total / 86400)
+                                            var rem = total % 86400
+                                            var hh = Math.floor(rem / 3600)
+                                            rem = rem % 3600
+                                            var mm = Math.floor(rem / 60)
+                                            var ss = rem % 60
+                                            var s_int = Math.floor(ss)
+                                            var frac = Math.floor((ss - s_int) * 1000)
+                                            function pad2(n) { return n < 10 ? "0" + n : "" + n }
+                                            function pad3(n) { return n < 10 ? "00" + n : (n < 100 ? "0" + n : "" + n) }
+                                            if (days > 0)
+                                                return days + "d " + pad2(hh) + ":" + pad2(mm) + ":" + pad2(s_int) + "." + pad3(frac)
+                                            return pad2(hh) + ":" + pad2(mm) + ":" + pad2(s_int) + "." + pad3(frac)
                                         }
                                     }
 
@@ -5556,10 +5795,44 @@ ApplicationWindow {
                                             var pw2 = chartArea.plotW, ph2 = chartArea.plotH
                                             if (mx >= ml2 && mx <= ml2 + pw2 && my >= mt2 && my <= mt2 + ph2) {
                                                 showCross = true
-                                                crossX = mx; crossY = my
                                                 var dataX = chartsView.vxMin + ((mx - ml2) / pw2) * (chartsView.vxMax - chartsView.vxMin)
                                                 var dataY = chartsView.vyMax - ((my - mt2) / ph2) * (chartsView.vyMax - chartsView.vyMin)
-                                                crossLabel = chartCanvas._fmtAxis(dataX) + "s, " + chartCanvas._fmtAxis(dataY)
+
+                                                if (chartsView.snapCrosshair && chartsView.chartX.length > 0 && chartsView.chartSeries.length > 0) {
+                                                    // Find nearest data point across all visible series
+                                                    var xs = chartsView.chartX
+                                                    var bestDist = Infinity, bestDx = dataX, bestDy = dataY
+                                                    var xRange = chartsView.vxMax - chartsView.vxMin
+                                                    var yRange = chartsView.vyMax - chartsView.vyMin
+                                                    if (xRange <= 0) xRange = 1
+                                                    if (yRange <= 0) yRange = 1
+                                                    // Binary search for closest X index
+                                                    var lo = 0, hi = xs.length - 1
+                                                    while (lo < hi) {
+                                                        var mid = (lo + hi) >> 1
+                                                        if (xs[mid] < dataX) lo = mid + 1; else hi = mid
+                                                    }
+                                                    var iStart = Math.max(0, lo - 1)
+                                                    var iEnd = Math.min(xs.length - 1, lo + 1)
+                                                    for (var si = 0; si < chartsView.chartSeries.length; si++) {
+                                                        var ys = chartsView.chartSeries[si].y
+                                                        for (var ii = iStart; ii <= iEnd; ii++) {
+                                                            var dx2 = (xs[ii] - dataX) / xRange
+                                                            var dy2 = (ys[ii] - dataY) / yRange
+                                                            var d = dx2 * dx2 + dy2 * dy2
+                                                            if (d < bestDist) { bestDist = d; bestDx = xs[ii]; bestDy = ys[ii] }
+                                                        }
+                                                    }
+                                                    dataX = bestDx; dataY = bestDy
+                                                    // Convert snapped data coords back to screen
+                                                    crossX = ml2 + ((dataX - chartsView.vxMin) / (chartsView.vxMax - chartsView.vxMin)) * pw2
+                                                    crossY = mt2 + ((chartsView.vyMax - dataY) / (chartsView.vyMax - chartsView.vyMin)) * ph2
+                                                } else {
+                                                    crossX = mx; crossY = my
+                                                }
+
+                                                var xLbl = chartsView.xAxisMode === 1 ? chartCanvas._fmtTimestamp(dataX) : (chartCanvas._fmtAxis(dataX) + "s")
+                                                crossLabel = xLbl + ", " + chartCanvas._fmtAxis(dataY)
                                             } else {
                                                 showCross = false
                                             }
@@ -5595,6 +5868,131 @@ ApplicationWindow {
                                             font.pixelSize: 10; font.family: "Consolas"
                                         }
                                     }
+                                    // Snap-point dot (only in snap mode)
+                                    Rectangle {
+                                        visible: chartsView.showCrosshair && chartMa.showCross && chartsView.snapCrosshair
+                                        width: 10; height: 10; radius: 5
+                                        x: chartMa.crossX - 5; y: chartMa.crossY - 5
+                                        color: colors.accent || "#06b6d4"
+                                        border.color: "#ffffff"; border.width: 1.5
+                                    }
+
+                                    // ═══════════════════════════════════════
+                                    //  CANVAS THRESHOLD DRAG HANDLES
+                                    // ═══════════════════════════════════════
+                                    Repeater {
+                                        model: chartThresholdsModel
+                                        delegate: Item {
+                                            id: cThreshDel
+                                            anchors.fill: parent; z: 6
+                                            visible: chartsView.chartReady
+                                            required property var model
+                                            required property int index
+                                            property real py: {
+                                                var yRange = chartsView.vyMax - chartsView.vyMin
+                                                if (yRange <= 0) return -100
+                                                return chartArea.mTop + chartArea.plotH - ((model.y - chartsView.vyMin) / yRange) * chartArea.plotH
+                                            }
+                                            property bool inView: py >= chartArea.mTop && py <= chartArea.mTop + chartArea.plotH
+
+                                            // Drag handle (left side)
+                                            Rectangle {
+                                                visible: cThreshDel.inView
+                                                x: chartArea.mLeft - 8
+                                                y: cThreshDel.py - 5
+                                                width: 10; height: 10; radius: 5
+                                                color: cThreshDel.model.color || "#ef4444"
+                                                border.color: "#ffffff"; border.width: 1
+
+                                                MouseArea {
+                                                    anchors.fill: parent; anchors.margins: -4
+                                                    cursorShape: Qt.SizeVerCursor
+                                                    drag.target: parent; drag.axis: Drag.YAxis
+                                                    drag.minimumY: chartArea.mTop - 5
+                                                    drag.maximumY: chartArea.mTop + chartArea.plotH - 5
+                                                    onPositionChanged: {
+                                                        if (drag.active) {
+                                                            var newY = chartsView.vyMax - ((parent.y + 5 - chartArea.mTop) / chartArea.plotH) * (chartsView.vyMax - chartsView.vyMin)
+                                                            chartThresholdsModel.setProperty(cThreshDel.index, "y", newY)
+                                                            chartCanvas.requestPaint()
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            // Delete button
+                                            Rectangle {
+                                                visible: cThreshDel.inView && cThDelMA.containsMouse
+                                                x: chartArea.mLeft - 22; y: cThreshDel.py - 7
+                                                width: 14; height: 14; radius: 7
+                                                color: "#ef4444"
+                                                Text { anchors.centerIn: parent; text: "×"; color: "#fff"; font.pixelSize: 10; font.bold: true }
+                                                MouseArea {
+                                                    id: cThDelMA; anchors.fill: parent; hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: { chartThresholdsModel.remove(cThreshDel.index); chartCanvas.requestPaint() }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // ═══════════════════════════════════════
+                                    //  CANVAS MARKER DRAG HANDLES
+                                    // ═══════════════════════════════════════
+                                    Repeater {
+                                        model: chartMarkersModel
+                                        delegate: Item {
+                                            id: cMarkerDel
+                                            anchors.fill: parent; z: 6
+                                            visible: chartsView.chartReady
+                                            required property var model
+                                            required property int index
+                                            property real px: {
+                                                var xRange = chartsView.vxMax - chartsView.vxMin
+                                                if (xRange <= 0) return -100
+                                                return chartArea.mLeft + ((model.dataX - chartsView.vxMin) / xRange) * chartArea.plotW
+                                            }
+                                            property bool inView: px >= chartArea.mLeft && px <= chartArea.mLeft + chartArea.plotW
+
+                                            // Drag handle (top diamond)
+                                            Rectangle {
+                                                visible: cMarkerDel.inView
+                                                x: cMarkerDel.px - 6
+                                                y: chartArea.mTop - 8
+                                                width: 12; height: 12; rotation: 45
+                                                color: cMarkerDel.model.mcolor || "#ef4444"
+
+                                                MouseArea {
+                                                    anchors.fill: parent; anchors.margins: -4
+                                                    cursorShape: Qt.SizeHorCursor
+                                                    drag.target: parent; drag.axis: Drag.XAxis
+                                                    drag.minimumX: chartArea.mLeft - 6
+                                                    drag.maximumX: chartArea.mLeft + chartArea.plotW - 6
+                                                    onPositionChanged: {
+                                                        if (drag.active) {
+                                                            var newX = chartsView.vxMin + ((parent.x + 6 - chartArea.mLeft) / chartArea.plotW) * (chartsView.vxMax - chartsView.vxMin)
+                                                            chartMarkersModel.setProperty(cMarkerDel.index, "dataX", newX)
+                                                            chartCanvas.requestPaint()
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            // Delete button
+                                            Rectangle {
+                                                visible: cMarkerDel.inView && cMkDelMA.containsMouse
+                                                x: cMarkerDel.px - 7; y: chartArea.mTop - 24
+                                                width: 14; height: 14; radius: 7
+                                                color: cMarkerDel.model.mcolor || "#ef4444"
+                                                Text { anchors.centerIn: parent; text: "×"; color: "#fff"; font.pixelSize: 10; font.bold: true }
+                                                MouseArea {
+                                                    id: cMkDelMA; anchors.fill: parent; hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: { chartMarkersModel.remove(cMarkerDel.index); chartCanvas.requestPaint() }
+                                                }
+                                            }
+                                        }
+                                    }
 
                                     // ── Legend (top-right overlay) ──
                                     Rectangle {
@@ -5619,6 +6017,70 @@ ApplicationWindow {
                                                         text: model.sName + (model.sUnit ? " (" + model.sUnit + ")" : "")
                                                         color: colors.text || "#e2e8f0"
                                                         font.pixelSize: 9; font.family: "Consolas"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // ── Stats overlay (top-left) ──
+                                    Rectangle {
+                                        id: statsOverlay
+                                        visible: chartsView.chartReady && chartsView.showStatsOverlay && chartsView.chartSeries.length > 0
+                                        x: chartArea.mLeft + 8; y: chartArea.mTop + 8
+                                        width: statsCol.implicitWidth + 16
+                                        height: statsCol.implicitHeight + 12
+                                        radius: 6; color: Qt.rgba(0.03, 0.04, 0.08, 0.85)
+                                        border.color: (colors.accent || "#06b6d4") + "60"
+
+                                        property var stats: {
+                                            if (!chartsView.showStatsOverlay || !chartsView.chartReady) return []
+                                            var xArr = chartsView.chartX
+                                            var result = []
+                                            for (var si = 0; si < chartsView.chartSeries.length; si++) {
+                                                var s = chartsView.chartSeries[si]
+                                                var yArr = s.y
+                                                var mn = Infinity, mx = -Infinity, sum = 0, cnt = 0, sumSq = 0
+                                                for (var j = 0; j < xArr.length && j < yArr.length; j++) {
+                                                    if (xArr[j] < chartsView.vxMin || xArr[j] > chartsView.vxMax) continue
+                                                    var v = yArr[j]
+                                                    if (v !== v) continue
+                                                    if (v < mn) mn = v
+                                                    if (v > mx) mx = v
+                                                    sum += v; sumSq += v * v; cnt++
+                                                }
+                                                if (cnt === 0) continue
+                                                var avg = sum / cnt
+                                                var std = Math.sqrt(Math.max(0, sumSq / cnt - avg * avg))
+                                                result.push({name: s.name, color: s.color, min: mn, max: mx, avg: avg, std: std, n: cnt})
+                                            }
+                                            return result
+                                        }
+
+                                        Column {
+                                            id: statsCol; x: 8; y: 6; spacing: 4
+                                            Text {
+                                                text: "Estadísticas (vista)"
+                                                color: colors.accent || "#06b6d4"
+                                                font.pixelSize: 10; font.family: "Consolas"; font.bold: true
+                                            }
+                                            Repeater {
+                                                model: statsOverlay.stats.length || 0
+                                                Column {
+                                                    spacing: 1
+                                                    property var st: statsOverlay.stats[index]
+                                                    Row {
+                                                        spacing: 4
+                                                        Rectangle { width: 8; height: 8; radius: 2; color: st ? st.color : "#888"; anchors.verticalCenter: parent.verticalCenter }
+                                                        Text { text: st ? st.name : ""; color: "#e2e8f0"; font.pixelSize: 9; font.family: "Consolas"; font.bold: true }
+                                                    }
+                                                    Text {
+                                                        text: st ? ("  Min: " + st.min.toFixed(2) + "  Max: " + st.max.toFixed(2)) : ""
+                                                        color: "#94a3b8"; font.pixelSize: 9; font.family: "Consolas"
+                                                    }
+                                                    Text {
+                                                        text: st ? ("  μ: " + st.avg.toFixed(2) + "  σ: " + st.std.toFixed(2) + "  N: " + st.n) : ""
+                                                        color: "#94a3b8"; font.pixelSize: 9; font.family: "Consolas"
                                                     }
                                                 }
                                             }
@@ -5664,18 +6126,51 @@ ApplicationWindow {
                                             icon.source: iconSource("fa5s.crosshairs", colors.text || "#e2e8f0", 14)
                                             onTriggered: chartsView.showCrosshair = !chartsView.showCrosshair
                                         }
+                                        MenuItem {
+                                            text: chartsView.snapCrosshair ? "Puntero libre" : "Seguir gráfica"
+                                            icon.source: iconSource("fa5s.magnet", colors.text || "#e2e8f0", 14)
+                                            enabled: chartsView.showCrosshair
+                                            onTriggered: chartsView.snapCrosshair = !chartsView.snapCrosshair
+                                        }
+                                        MenuItem {
+                                            text: chartsView.xAxisMode === 0 ? "Eje X → Timestamp" : "Eje X → Segundos"
+                                            icon.source: iconSource("fa5s.clock", colors.text || "#e2e8f0", 14)
+                                            onTriggered: { chartsView.xAxisMode = chartsView.xAxisMode === 0 ? 1 : 0; chartCanvas.requestPaint() }
+                                        }
+                                        MenuItem {
+                                            text: chartsView.showStatsOverlay ? "Ocultar estadísticas" : "Mostrar estadísticas"
+                                            icon.source: iconSource("fa5s.chart-bar", colors.text || "#e2e8f0", 14)
+                                            onTriggered: chartsView.showStatsOverlay = !chartsView.showStatsOverlay
+                                        }
+                                        MenuItem {
+                                            text: chartsView.showAnomalies ? "Ocultar anomalías" : "Detectar anomalías"
+                                            icon.source: iconSource("fa5s.exclamation-triangle", "#ef4444", 14)
+                                            onTriggered: {
+                                                chartsView.showAnomalies = !chartsView.showAnomalies
+                                                if (chartsView.showAnomalies) chartsView._runAnomalyDetection()
+                                                else { chartsView.anomalyRanges = []; chartCanvas.requestPaint() }
+                                            }
+                                        }
 
                                         MenuSeparator {}
 
                                         // ── Export ──
-                                        MenuItem {
-                                            text: tr("ctx_export_png")
+                                        Menu {
+                                            title: tr("ctx_export_png")
                                             icon.source: iconSource("fa5s.image", colors.text || "#e2e8f0", 14)
-                                            onTriggered: {
-                                                chartCanvas.grabToImage(function(result) {
-                                                    chartContextMenu._grabResult = result
-                                                    chart1553PngDialog.open()
-                                                })
+                                            Repeater {
+                                                model: [1, 2, 3, 4]
+                                                MenuItem {
+                                                    required property int modelData
+                                                    text: modelData + "x (" + Math.round(chartCanvas.width * modelData) + "×" + Math.round(chartCanvas.height * modelData) + ")"
+                                                    onTriggered: {
+                                                        var s = modelData
+                                                        chartCanvas.grabToImage(function(result) {
+                                                            chartContextMenu._grabResult = result
+                                                            chart1553PngDialog.open()
+                                                        }, Qt.size(chartCanvas.width * s, chartCanvas.height * s))
+                                                    }
+                                                }
                                             }
                                         }
                                         MenuItem {
@@ -5701,6 +6196,31 @@ ApplicationWindow {
                                                 allStatsDialog.loadStats(panel.graphId)
                                                 allStatsDialog.open()
                                             }
+                                        }
+
+                                        MenuSeparator {}
+
+                                        // ── Annotations ──
+                                        MenuItem {
+                                            text: tr("canvas_add_threshold")
+                                            icon.source: iconSource("fa5s.minus", "#ef4444", 14)
+                                            onTriggered: chartsView.addCanvasThreshold()
+                                        }
+                                        MenuItem {
+                                            text: tr("canvas_add_marker")
+                                            icon.source: iconSource("fa5s.map-pin", colors.text || "#e2e8f0", 14)
+                                            onTriggered: chartsView.addCanvasMarker()
+                                        }
+                                        MenuItem {
+                                            text: tr("canvas_add_v_area")
+                                            icon.source: iconSource("fa5s.columns", colors.text || "#e2e8f0", 14)
+                                            onTriggered: chartsView.addCanvasVArea()
+                                        }
+                                        MenuItem {
+                                            text: tr("canvas_clear_annotations")
+                                            icon.source: iconSource("fa5s.eraser", colors.text || "#e2e8f0", 14)
+                                            enabled: chartThresholdsModel.count > 0 || chartMarkersModel.count > 0 || chartVAreasModel.count > 0
+                                            onTriggered: chartsView.clearCanvasAnnotations()
                                         }
 
                                         property var _grabResult: null
@@ -5782,7 +6302,7 @@ ApplicationWindow {
                                     // Info label
                                     Text {
                                         visible: batHeatmapView.heatData && batHeatmapView.heatData.times
-                                        text: batHeatmapView.heatData ? (batHeatmapView.heatData.times.length + " muestras × 24 módulos") : ""
+                                        text: batHeatmapView.heatData ? (batHeatmapView.heatData.times.length + " muestras × 24 baterías") : ""
                                         color: colors.textSecondary || "#94a3b8"
                                         font.pixelSize: 10; font.family: "Consolas"
                                     }
@@ -5843,7 +6363,7 @@ ApplicationWindow {
                                     ctx.textBaseline = "middle"
                                     for (var r2 = 0; r2 < nRows; r2++) {
                                         if (r2 % 2 === 0 || cellH >= 12)
-                                            ctx.fillText("M" + (r2 + 1), leftM - 4, topM + r2 * cellH + cellH / 2)
+                                            ctx.fillText("B" + (r2 + 1), leftM - 4, topM + r2 * cellH + cellH / 2)
                                     }
 
                                     // X-axis labels (time, sparse)
@@ -5933,7 +6453,7 @@ ApplicationWindow {
                                     var t = d.times[col]
                                     var tMin = Math.floor(t / 60)
                                     var tSec = (t % 60).toFixed(1)
-                                    tipText = "Módulo " + (row + 1) + "\n"
+                                    tipText = "Batería " + (row + 1) + "\n"
                                             + batHeatmapView.heatField + ": " + val.toFixed(2) + " " + (d.unit || "") + "\n"
                                             + "T: " + tMin + ":" + (tSec < 10 ? "0" : "") + tSec
                                     heatTooltip.x = Math.min(mouse.x + 12, heatmapCanvas.width - heatTooltip.width - 8)

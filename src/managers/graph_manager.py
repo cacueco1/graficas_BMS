@@ -165,6 +165,15 @@ class GraphManager(QObject):
             "format": meta.get("format", ""),
         }
 
+    @Slot(str, result=float)
+    def getGraphT0(self, graph_id: str):
+        """Return t0 (base timestamp in total seconds) for a graph.
+        Used to convert x-axis offsets back to original timestamps."""
+        cache = getattr(self, "_1553_cache", None)
+        if cache and cache.get("graph_id") == graph_id:
+            return float(cache.get("t0", 0))
+        return 0.0
+
     @Slot(str, result="QVariantMap")
     def loadGraphData(self, graph_id: str):
         """
@@ -833,6 +842,10 @@ class GraphManager(QObject):
         types = {}
         current_cw = None
         current_msg = ""
+        # Track known ICD codes on FB/CMD SAs for better sample selection
+        fb_code_samples = {}
+        known_fb_codes = set(self._ICD_FB_FIELDS.keys()) | {self._ICD_BAT_MODULE["code"]}
+        known_cmd_codes = set(self._ICD_CMD_FIELDS.keys())
         try:
             with open(filepath, "r", encoding="utf-8") as f:
                 for line in f:
@@ -846,23 +859,58 @@ class GraphManager(QObject):
                             current_cw = cw
                     elif stripped.startswith("0x") and current_cw:
                         key = (current_cw["sa"], current_cw["tr"])
+                        words = [int(w, 16) for w in stripped.split() if w.startswith("0x")]
                         if key not in types:
-                            words = [int(w, 16) for w in stripped.split() if w.startswith("0x")]
                             types[key] = {
                                 "sa": current_cw["sa"], "tr": current_cw["tr"],
                                 "wc": current_cw["wc"], "msg_name": current_msg,
                                 "count": 0, "sample_words": words,
                             }
                         types[key]["count"] += 1
+
+                        # Track known ICD codes for FB/CMD SAs
+                        sa_info = self._ICD_SA_MAP.get(key)
+                        if sa_info and sa_info["type"] in ("fb", "cmd") and words:
+                            w0 = words[0]
+                            relevant = known_fb_codes if sa_info["type"] == "fb" else known_cmd_codes
+                            if w0 in relevant:
+                                if key not in fb_code_samples:
+                                    fb_code_samples[key] = {}
+                                if w0 not in fb_code_samples[key]:
+                                    fb_code_samples[key][w0] = words
+
                         current_cw = None
                         current_msg = ""
         except Exception:
             pass
-        return list(types.values())
+
+        # Expand FB/CMD entries with known ICD codes
+        result = []
+        for entry in types.values():
+            key = (entry["sa"], entry["tr"])
+            code_map = fb_code_samples.get(key)
+            if code_map:
+                first = True
+                for code, sample in code_map.items():
+                    if first:
+                        entry["sample_words"] = sample
+                        result.append(entry)
+                        first = False
+                    else:
+                        result.append({**entry, "sample_words": sample})
+                if first:
+                    result.append(entry)
+            else:
+                result.append(entry)
+        return result
 
     def _scan_1553_raw_msg_types(self, filepath: str):
         """Scan a RAW 1553 file to discover message types."""
         types = {}
+        # For FB SAs, track all unique first-word codes with their sample
+        fb_code_samples = {}  # (sa, tr) -> {code: sample_words}
+        known_fb_codes = set(self._ICD_FB_FIELDS.keys()) | {self._ICD_BAT_MODULE["code"]}
+        known_cmd_codes = set(self._ICD_CMD_FIELDS.keys())
         try:
             with open(filepath, "r", encoding="utf-8") as f:
                 f.readline()  # file header names
@@ -886,9 +934,42 @@ class GraphManager(QObject):
                             "count": 0, "sample_words": words,
                         }
                     types[key]["count"] += 1
+
+                    # For FB/CMD SAs, track known ICD codes with their sample
+                    sa_info = self._ICD_SA_MAP.get(key)
+                    if sa_info and sa_info["type"] in ("fb", "cmd"):
+                        if dc > 0 and len(cols) > 12:
+                            w0 = int(cols[12], 16)
+                            relevant = known_fb_codes if sa_info["type"] == "fb" else known_cmd_codes
+                            if w0 in relevant:
+                                if key not in fb_code_samples:
+                                    fb_code_samples[key] = {}
+                                if w0 not in fb_code_samples[key]:
+                                    words = [int(cols[12 + j], 16) for j in range(min(dc, 32)) if 12 + j < len(cols)]
+                                    fb_code_samples[key][w0] = words
         except Exception:
             pass
-        return list(types.values())
+
+        # Expand FB/CMD entries: replace sample with ICD-matching code,
+        # and create extra entries for additional known codes on same SA.
+        result = []
+        for entry in types.values():
+            key = (entry["sa"], entry["tr"])
+            code_map = fb_code_samples.get(key)
+            if code_map:
+                first = True
+                for code, sample in code_map.items():
+                    if first:
+                        entry["sample_words"] = sample
+                        result.append(entry)
+                        first = False
+                    else:
+                        result.append({**entry, "sample_words": sample})
+                if first:
+                    result.append(entry)  # no ICD codes found, keep original
+            else:
+                result.append(entry)
+        return result
 
     def _get_1553_columns(self, filepath: str):
         """Return selectable columns for a 1553 log using ICD decoding.
@@ -1221,118 +1302,120 @@ class GraphManager(QObject):
             return {"x": [], "y": [], "series": [], "error": str(e)}
 
     def _load_1553_raw_data(self, filepath, columns, col_defs):
-        """Parse a 1553 RAW hex file for time-series plotting."""
+        """Parse a 1553 RAW hex file for time-series plotting.
+        Uses cached records from analyze1553() when available to avoid
+        re-parsing the entire file (critical for large RAW files)."""
         x_data = []
         series_data = [[] for _ in columns]
-        t0_us = None
+        t0 = None
 
         # Detect if any requested columns need multiblock battery assembly
         bat = self._ICD_BAT_MODULE
         has_bat_cols = any(c.get("_icd_msg") == "bat_module" for c in col_defs)
         bat_buf = {}       # sa -> words (accumulates one cycle)
-        bat_time_us = None  # timestamp of first block in cycle
+        bat_time = None    # timestamp of first block in cycle
 
         try:
-            with open(filepath, "r", encoding="utf-8") as f:
-                f.readline()  # file header names
-                f.readline()  # file header values
-                f.readline()  # record header names
-                for line in f:
-                    cols = line.strip().split("\t")
-                    if len(cols) < 12:
+            # ── Choose record source ──
+            cache = getattr(self, "_1553_cache", None)
+            cached_records = cache.get("records") if cache else None
+
+            if cached_records:
+                # Fast path: iterate pre-parsed records from analyze1553()
+                record_iter = (
+                    (rec["time"], rec["cw"], rec.get("words_int", []))
+                    for rec in cached_records
+                    if rec.get("cw") is not None
+                )
+            else:
+                # Slow path: parse file from scratch
+                record_iter = self._iter_raw_file_records(filepath)
+
+            for time_s, cw, words in record_iter:
+                current_sa = cw["sa"]
+                current_tr = cw["tr"]
+
+                # ── Battery module accumulation ──
+                if has_bat_cols and current_tr == "T" and current_sa in bat["sas"]:
+                    if current_sa == bat["code_sa"] and words and words[0] == bat["code"]:
+                        bat_buf = {current_sa: words}
+                        bat_time = time_s
+                    elif bat_buf:
+                        bat_buf[current_sa] = words
+
+                    # Check if cycle is complete (all SAs received)
+                    if len(bat_buf) == len(bat["sas"]):
+                        payload = bat_buf[bat["sas"][0]][1:]  # skip code word
+                        for s in bat["sas"][1:]:
+                            payload.extend(bat_buf.get(s, []))
+                        # Extract battery values
+                        bat_values = [float("nan")] * len(columns)
+                        bat_has_data = False
+                        for ci, cdef in enumerate(col_defs):
+                            if cdef.get("_icd_msg") != "bat_module":
+                                continue
+                            bi = cdef["_bat_idx"]
+                            fd = cdef["_bat_field"]
+                            bat_values[ci] = self._bat_module_extract(payload, bi, fd)
+                            bat_has_data = True
+                        if bat_has_data:
+                            if t0 is None:
+                                t0 = bat_time
+                            x_data.append(bat_time - t0)
+                            for ci, v in enumerate(bat_values):
+                                series_data[ci].append(v)
+                        bat_buf = {}
+                    continue  # don't double-process FB records
+
+                # ── Per-message column extraction ──
+                has_data = False
+                values = [float("nan")] * len(columns)
+                for ci, cdef in enumerate(col_defs):
+                    msg_type = cdef.get("_icd_msg", "raw")
+                    target_sa = cdef.get("_icd_sa", -1)
+                    target_tr = cdef.get("_icd_tr", "")
+
+                    if target_sa >= 0 and (current_sa != target_sa or current_tr != target_tr):
                         continue
-                    tt_low = int(cols[1], 16)
-                    tt_high = int(cols[2], 16)
-                    time_us = (tt_high << 32) | tt_low
-                    cwd1_val = int(cols[7], 16)
-                    cw = self._raw_cwd1_decode(cwd1_val)
-                    dc = int(cols[5], 16)
-                    words = [int(cols[12 + j], 16) for j in range(min(dc, 32)) if 12 + j < len(cols)]
 
-                    current_sa = cw["sa"]
-                    current_tr = cw["tr"]
+                    if msg_type == "hk":
+                        fi = cdef.get("_icd_field_idx", 0)
+                        if fi < len(self._ICD_HK_FIELDS):
+                            field = self._ICD_HK_FIELDS[fi]
+                            values[ci] = self._decode_1553_field(words, field)
+                            has_data = True
+                    elif msg_type == "fb":
+                        code = cdef.get("_icd_code", -1)
+                        if words and words[0] == code:
+                            fb_def = self._ICD_FB_FIELDS.get(code)
+                            if fb_def:
+                                fi = cdef.get("_icd_field_idx", 0)
+                                if fi < len(fb_def["fields"]):
+                                    data_words = words[1:]
+                                    values[ci] = self._decode_1553_field(data_words, fb_def["fields"][fi])
+                                    has_data = True
+                    elif msg_type == "cmd":
+                        code = cdef.get("_icd_code", -1)
+                        if words and words[0] == code:
+                            cmd_def = self._ICD_CMD_FIELDS.get(code)
+                            if cmd_def:
+                                fi = cdef.get("_icd_field_idx", 0)
+                                if fi < len(cmd_def["fields"]):
+                                    data_words = words[1:]
+                                    values[ci] = self._decode_1553_field(data_words, cmd_def["fields"][fi])
+                                    has_data = True
+                    elif msg_type == "raw":
+                        wi = cdef.get("_icd_word", 0)
+                        if wi < len(words):
+                            values[ci] = float(words[wi])
+                            has_data = True
 
-                    # ── Battery module accumulation ──
-                    if has_bat_cols and current_tr == "T" and current_sa in bat["sas"]:
-                        if current_sa == bat["code_sa"] and words and words[0] == bat["code"]:
-                            bat_buf = {current_sa: words}
-                            bat_time_us = time_us
-                        elif bat_buf:
-                            bat_buf[current_sa] = words
-
-                        # Check if cycle is complete (all SAs received)
-                        if len(bat_buf) == len(bat["sas"]):
-                            payload = bat_buf[bat["sas"][0]][1:]  # skip code word
-                            for s in bat["sas"][1:]:
-                                payload.extend(bat_buf.get(s, []))
-                            # Extract battery values
-                            bat_values = [float("nan")] * len(columns)
-                            bat_has_data = False
-                            for ci, cdef in enumerate(col_defs):
-                                if cdef.get("_icd_msg") != "bat_module":
-                                    continue
-                                bi = cdef["_bat_idx"]
-                                fd = cdef["_bat_field"]
-                                bat_values[ci] = self._bat_module_extract(payload, bi, fd)
-                                bat_has_data = True
-                            if bat_has_data:
-                                if t0_us is None:
-                                    t0_us = bat_time_us
-                                x_data.append((bat_time_us - t0_us) / 1_000_000)
-                                for ci, v in enumerate(bat_values):
-                                    series_data[ci].append(v)
-                            bat_buf = {}
-                        continue  # don't double-process FB records
-
-                    # ── Per-message column extraction ──
-                    has_data = False
-                    values = [float("nan")] * len(columns)
-                    for ci, cdef in enumerate(col_defs):
-                        msg_type = cdef.get("_icd_msg", "raw")
-                        target_sa = cdef.get("_icd_sa", -1)
-                        target_tr = cdef.get("_icd_tr", "")
-
-                        if target_sa >= 0 and (current_sa != target_sa or current_tr != target_tr):
-                            continue
-
-                        if msg_type == "hk":
-                            fi = cdef.get("_icd_field_idx", 0)
-                            if fi < len(self._ICD_HK_FIELDS):
-                                field = self._ICD_HK_FIELDS[fi]
-                                values[ci] = self._decode_1553_field(words, field)
-                                has_data = True
-                        elif msg_type == "fb":
-                            code = cdef.get("_icd_code", -1)
-                            if words and words[0] == code:
-                                fb_def = self._ICD_FB_FIELDS.get(code)
-                                if fb_def:
-                                    fi = cdef.get("_icd_field_idx", 0)
-                                    if fi < len(fb_def["fields"]):
-                                        data_words = words[1:]
-                                        values[ci] = self._decode_1553_field(data_words, fb_def["fields"][fi])
-                                        has_data = True
-                        elif msg_type == "cmd":
-                            code = cdef.get("_icd_code", -1)
-                            if words and words[0] == code:
-                                cmd_def = self._ICD_CMD_FIELDS.get(code)
-                                if cmd_def:
-                                    fi = cdef.get("_icd_field_idx", 0)
-                                    if fi < len(cmd_def["fields"]):
-                                        data_words = words[1:]
-                                        values[ci] = self._decode_1553_field(data_words, cmd_def["fields"][fi])
-                                        has_data = True
-                        elif msg_type == "raw":
-                            wi = cdef.get("_icd_word", 0)
-                            if wi < len(words):
-                                values[ci] = float(words[wi])
-                                has_data = True
-
-                    if has_data:
-                        if t0_us is None:
-                            t0_us = time_us
-                        x_data.append((time_us - t0_us) / 1_000_000)
-                        for ci, v in enumerate(values):
-                            series_data[ci].append(v)
+                if has_data:
+                    if t0 is None:
+                        t0 = time_s
+                    x_data.append(time_s - t0)
+                    for ci, v in enumerate(values):
+                        series_data[ci].append(v)
 
             series = []
             for ci, cdef in enumerate(col_defs):
@@ -1350,6 +1433,25 @@ class GraphManager(QObject):
             }
         except Exception as e:
             return {"x": [], "y": [], "series": [], "error": str(e)}
+
+    def _iter_raw_file_records(self, filepath):
+        """Yield (time_s, cw, words_int) tuples from a RAW hex file."""
+        with open(filepath, "r", encoding="utf-8") as f:
+            f.readline()  # file header names
+            f.readline()  # file header values
+            f.readline()  # record header names
+            for line in f:
+                cols = line.strip().split("\t")
+                if len(cols) < 12:
+                    continue
+                tt_low = int(cols[1], 16)
+                tt_high = int(cols[2], 16)
+                time_s = ((tt_high << 32) | tt_low) / 1_000_000
+                cwd1_val = int(cols[7], 16)
+                cw = self._raw_cwd1_decode(cwd1_val)
+                dc = int(cols[5], 16)
+                words = [int(cols[12 + j], 16) for j in range(min(dc, 32)) if 12 + j < len(cols)]
+                yield time_s, cw, words
 
     def _parse_raw_1553_records(self, filepath):
         """Parse a CoPilot 1553 RAW hex file into records + raw_lines.
@@ -1782,6 +1884,7 @@ class GraphManager(QObject):
         if bm_key:
             saved_bm = set(self._meta.get(graph_id, {}).get(bm_key, []))
 
+        self._chart_data_cache = {}  # invalidate chart data cache
         self._1553_cache = {
             "graph_id": graph_id, "records": records, "t0": t0,
             "hk_indices": hk_indices, "raw_lines": raw_lines,
@@ -3116,6 +3219,209 @@ class GraphManager(QObject):
         "#a3e635", "#c084fc", "#67e8f9", "#fde047",
     ]
 
+    @staticmethod
+    def _lttb_downsample(x: list, series: list, target: int) -> list:
+        """Largest-Triangle-Three-Buckets downsampling.
+        Uses the sum of Y values across all continuous series to pick the
+        visually most representative point per bucket.
+        Always keeps first and last points."""
+        n = len(x)
+        if n <= target:
+            return list(range(n))
+        # Combine all continuous Y arrays for importance scoring
+        y_combined = [0.0] * n
+        n_series = 0
+        for s in series:
+            if s.get("_field_type", "numeric") in ("enum", "flag"):
+                continue
+            sy = s.get("y", [])
+            for i in range(min(n, len(sy))):
+                v = sy[i]
+                if v == v:  # not NaN
+                    y_combined[i] += v
+            n_series += 1
+        if n_series > 1:
+            inv = 1.0 / n_series
+            for i in range(n):
+                y_combined[i] *= inv
+
+        indices = [0]
+        bucket_size = (n - 2) / (target - 2)
+        a = 0  # index of previously selected point
+
+        for bkt in range(target - 2):
+            # Next bucket boundaries
+            b_start = int((bkt + 1) * bucket_size) + 1
+            b_end = int((bkt + 2) * bucket_size) + 1
+            if b_end > n - 1:
+                b_end = n - 1
+
+            # Average of next bucket (for the triangle)
+            c_start = b_end
+            c_end = int((bkt + 3) * bucket_size) + 1 if bkt + 3 <= target - 2 else n
+            if c_end > n:
+                c_end = n
+            avg_x = 0.0
+            avg_y = 0.0
+            c_count = c_end - c_start
+            if c_count > 0:
+                for ci in range(c_start, c_end):
+                    avg_x += x[ci]
+                    avg_y += y_combined[ci]
+                avg_x /= c_count
+                avg_y /= c_count
+            else:
+                avg_x = x[-1]
+                avg_y = y_combined[-1]
+
+            # Find point in current bucket with largest triangle area
+            best_area = -1.0
+            best_idx = b_start
+            ax = x[a]
+            ay = y_combined[a]
+            for bi in range(b_start, min(b_end, n)):
+                area = abs((ax - avg_x) * (y_combined[bi] - ay)
+                           - (ax - x[bi]) * (avg_y - ay))
+                if area > best_area:
+                    best_area = area
+                    best_idx = bi
+
+            indices.append(best_idx)
+            a = best_idx
+
+        indices.append(n - 1)
+        return indices
+
+    @Slot(str, str, float, int, result=str)
+    def detect1553Anomalies(self, graph_id: str, columns_json: str,
+                            sigma: float = 3.0, window: int = 50) -> str:
+        """Detect anomalous ranges in 1553 data using rolling z-score.
+        Returns JSON: {ranges: [{start_x, end_x, series_name}]}"""
+        meta = self._meta.get(graph_id, {})
+        log_file = meta.get("log_file", "")
+        if not log_file:
+            return json.dumps({"ranges": []})
+        cols = json.loads(columns_json)
+        if not cols:
+            return json.dumps({"ranges": []})
+        cache_key = (log_file, tuple(cols))
+        _cdc = getattr(self, "_chart_data_cache", {})
+        data = _cdc.get(cache_key) or self._load_1553_data(log_file, cols)
+        x = data.get("x", [])
+        raw_series = data.get("series", [])
+        if not x or not raw_series:
+            return json.dumps({"ranges": []})
+
+        all_ranges = []
+        for s in raw_series:
+            sy = s.get("y", [])
+            ft = s.get("_field_type", "numeric")
+            if ft in ("enum", "flag") or len(sy) < window * 2:
+                continue
+            name = s.get("name", "")
+            n = min(len(x), len(sy))
+            # Rolling mean & std via cumulative sums
+            cum = [0.0] * (n + 1)
+            cum2 = [0.0] * (n + 1)
+            for i in range(n):
+                v = sy[i] if sy[i] == sy[i] else 0.0
+                cum[i + 1] = cum[i] + v
+                cum2[i + 1] = cum2[i] + v * v
+            half = window // 2
+            in_anomaly = False
+            start_x = 0.0
+            for i in range(n):
+                lo = max(0, i - half)
+                hi = min(n, i + half + 1)
+                cnt = hi - lo
+                mean = (cum[hi] - cum[lo]) / cnt
+                var = (cum2[hi] - cum2[lo]) / cnt - mean * mean
+                std = var ** 0.5 if var > 0 else 1e-12
+                v = sy[i] if sy[i] == sy[i] else mean
+                z = abs(v - mean) / std
+                if z > sigma:
+                    if not in_anomaly:
+                        start_x = x[i]
+                        in_anomaly = True
+                else:
+                    if in_anomaly:
+                        all_ranges.append({
+                            "start_x": start_x,
+                            "end_x": x[max(0, i - 1)],
+                            "series_name": name
+                        })
+                        in_anomaly = False
+            if in_anomaly:
+                all_ranges.append({
+                    "start_x": start_x,
+                    "end_x": x[n - 1],
+                    "series_name": name
+                })
+        return json.dumps({"ranges": all_ranges})
+
+    @Slot(str, str, int, result=str)
+    def get1553Histogram(self, graph_id: str, columns_json: str,
+                         bins: int = 50) -> str:
+        """Compute histogram for first continuous series.
+        Returns JSON: {bins: [{lo, hi, count}], mean, std, total, name, unit}"""
+        meta = self._meta.get(graph_id, {})
+        log_file = meta.get("log_file", "")
+        if not log_file:
+            return "{}"
+        cols = json.loads(columns_json)
+        if not cols:
+            return "{}"
+        cache_key = (log_file, tuple(cols))
+        _cdc = getattr(self, "_chart_data_cache", {})
+        data = _cdc.get(cache_key) or self._load_1553_data(log_file, cols)
+        raw_series = data.get("series", [])
+        # Pick first continuous series
+        series = None
+        for s in raw_series:
+            if s.get("_field_type", "numeric") not in ("enum", "flag"):
+                series = s
+                break
+        if series is None and raw_series:
+            series = raw_series[0]
+        if series is None:
+            return "{}"
+        sy = series.get("y", [])
+        # Filter valid values
+        vals = [v for v in sy if v == v]  # skip NaN
+        if not vals:
+            return "{}"
+        vmin = min(vals)
+        vmax = max(vals)
+        if vmin == vmax:
+            vmax = vmin + 1
+        n = len(vals)
+        mean = sum(vals) / n
+        var = sum((v - mean) ** 2 for v in vals) / n
+        std = var ** 0.5
+        # Build histogram
+        bin_w = (vmax - vmin) / bins
+        counts = [0] * bins
+        for v in vals:
+            idx = int((v - vmin) / bin_w)
+            if idx >= bins:
+                idx = bins - 1
+            counts[idx] += 1
+        hist_bins = []
+        for i in range(bins):
+            hist_bins.append({
+                "lo": round(vmin + i * bin_w, 6),
+                "hi": round(vmin + (i + 1) * bin_w, 6),
+                "count": counts[i]
+            })
+        return json.dumps({
+            "bins": hist_bins,
+            "mean": round(mean, 6),
+            "std": round(std, 6),
+            "total": n,
+            "name": series.get("name", ""),
+            "unit": series.get("unit", ""),
+        })
+
     @Slot(str, str, int, result=str)
     def get1553ChartData(self, graph_id: str, columns_json: str,
                          max_points: int = 4000):
@@ -3130,7 +3436,14 @@ class GraphManager(QObject):
         cols = json.loads(columns_json)
         if not cols:
             return "{}"
-        data = self._load_1553_data(log_file, cols)
+        # Cache chart source data keyed by (file, columns) to avoid re-parsing
+        cache_key = (log_file, tuple(cols))
+        _cdc = getattr(self, "_chart_data_cache", {})
+        if cache_key in _cdc:
+            data = _cdc[cache_key]
+        else:
+            data = self._load_1553_data(log_file, cols)
+            self._chart_data_cache = {cache_key: data}  # keep only latest
         x = data.get("x", [])
         raw_series = data.get("series", [])
         if not x or not raw_series:
@@ -3139,10 +3452,18 @@ class GraphManager(QObject):
         n = len(x)
         # Downsample if too many points
         if n > max_points:
-            step = n / max_points
-            indices = [int(i * step) for i in range(max_points)]
-            if indices[-1] != n - 1:
-                indices.append(n - 1)
+            # Use LTTB for continuous series, fixed-step for step/enum
+            has_continuous = any(
+                s.get("_field_type", "numeric") not in ("enum", "flag")
+                for s in raw_series
+            )
+            if has_continuous:
+                indices = self._lttb_downsample(x, raw_series, max_points)
+            else:
+                step = n / max_points
+                indices = [int(i * step) for i in range(max_points)]
+                if indices[-1] != n - 1:
+                    indices.append(n - 1)
             dx = [x[i] for i in indices]
         else:
             indices = None
@@ -3184,11 +3505,16 @@ class GraphManager(QObject):
         ymin -= yr * 0.02
         ymax += yr * 0.02
 
+        # Retrieve t0 (base timestamp in total seconds) for timestamp axis
+        cache = getattr(self, "_1553_cache", None)
+        t0_abs = cache.get("t0", 0) if cache else 0
+
         return json.dumps({
             "x": dx,
             "series": series_out,
             "xmin": xmin, "xmax": xmax,
             "ymin": ymin, "ymax": ymax,
+            "t0": t0_abs,
         })
 
     @Slot(str, str, str, result=str)

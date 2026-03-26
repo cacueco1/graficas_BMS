@@ -95,6 +95,10 @@ TRANSLATIONS = {
         "add_v_area": "\u00c1rea vertical de inter\u00e9s",
         "add_h_area": "\u00c1rea horizontal de inter\u00e9s",
         "clear_annotations": "Borrar anotaciones",
+        "canvas_add_threshold": "Añadir umbral",
+        "canvas_add_marker": "Añadir marcador",
+        "canvas_add_v_area": "Área vertical de interés",
+        "canvas_clear_annotations": "Borrar anotaciones",
         # 1553 Bus Analysis
         "total_records": "Registros totales",
         "duration_label": "Duración",
@@ -249,6 +253,10 @@ TRANSLATIONS = {
         "add_v_area": "Vertical area of interest",
         "add_h_area": "Horizontal area of interest",
         "clear_annotations": "Clear annotations",
+        "canvas_add_threshold": "Add threshold",
+        "canvas_add_marker": "Add marker",
+        "canvas_add_v_area": "Vertical area of interest",
+        "canvas_clear_annotations": "Clear annotations",
         # 1553 Bus Analysis
         "total_records": "Total records",
         "duration_label": "Duration",
