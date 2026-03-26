@@ -8,6 +8,7 @@ import os
 import json
 import re
 import uuid
+import bisect
 from datetime import datetime
 from PySide6.QtCore import QObject, Signal, Slot, Property
 from src.managers.settings_manager import SettingsManager
@@ -109,6 +110,28 @@ class GraphManager(QObject):
             self._meta[graph_id]["name"] = new_name
             self._save_meta()
             self.graphsChanged.emit()
+
+    # ── Threshold persistence ──
+    @Slot(str, str, result=str)
+    def setGraphThresholds(self, graph_id: str, thresholds_json: str) -> str:
+        """Save thresholds for a graph. thresholds_json is a JSON array of
+        {y: float, color: str, label: str, style: 'warn'|'critical'}."""
+        if graph_id not in self._meta:
+            return "Graph not found"
+        try:
+            thresholds = json.loads(thresholds_json)
+            self._meta[graph_id]["thresholds"] = thresholds
+            self._save_meta()
+            return ""
+        except Exception as e:
+            return str(e)
+
+    @Slot(str, result=str)
+    def getGraphThresholds(self, graph_id: str) -> str:
+        """Get saved thresholds for a graph as JSON."""
+        meta = self._meta.get(graph_id, {})
+        t = meta.get("thresholds", [])
+        return json.dumps(t)
 
     @Slot(str)
     def removeGraph(self, graph_id: str):
@@ -509,7 +532,7 @@ class GraphManager(QObject):
 
     # ── 1553 ICD Definitions (TDE BMS ICDs) ──
 
-    # Housekeeping fields (SA=03, RT→BC, 6 data words = 96 bits)
+    # Housekeeping fields (SA=03, RT→BC, 9 data words = 144 bits)
     # Bits extracted LSB-first from concatenated 16-bit words
     # Battery error flag names (bit index → name)  from ICD "Houskeeping" sheet
     _BATT_ERROR_FLAGS = {
@@ -531,30 +554,38 @@ class GraphManager(QObject):
         1: "Battery Monitoring Error",
     }
 
+    # "Not Valid" patterns for error groups (per ICD: 0xFFF = Not Valid)
+    # Also includes the 0x00FF init pattern observed when BMS is in Power ON
+    _BAT_ERRORS_NOT_VALID = (0x0FFF, 0x00FF, 0xFFFF)
+    _BMS_ERRORS_NOT_VALID = (0x0FFF, 0xFFFF)
+    # Full 16-bit error field offsets for group-level checks
+    _BAT_ERRORS_FIELD = {"offset": 8, "length": 16}
+    _BMS_ERRORS_FIELD = {"offset": 32, "length": 16}
+
     _ICD_HK_FIELDS = [
         {"name": "Battery Status",      "offset": 0,  "length": 2,  "scale": 1.0, "bias": 0, "unit": "",  "type": "enum",
          "enum": {0: "Nominal", 1: "Degraded", 2: "Alarm", 3: "Not Valid"}},
         {"name": "Battery Domain",      "offset": 2,  "length": 2,  "scale": 1.0, "bias": 0, "unit": "",  "type": "enum",
          "enum": {0: "Charge", 1: "Discharge", 2: "Standby", 3: "Not Valid"}},
-        # Battery Errors — expanded to individual 1-bit flags
-        {"name": "Err: Sngl Cell Over-Charge",    "offset": 8,  "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
-        {"name": "Err: Multi Cell Over-Charge",    "offset": 9,  "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
-        {"name": "Err: Sngl Cell Over-Discharge",  "offset": 10, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
-        {"name": "Err: Multi Cell Over-Discharge",  "offset": 11, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
-        {"name": "Err: Sngl Cell Over-Temp",       "offset": 12, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
-        {"name": "Err: Multi Cell Over-Temp",       "offset": 13, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
-        {"name": "Err: Cell Temp Critical",         "offset": 14, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
-        {"name": "Err: Battery Over-Charge",        "offset": 15, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
-        {"name": "Err: Battery Over-Discharge",     "offset": 16, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
-        {"name": "Err: Sngl String Over-Current",   "offset": 17, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
-        {"name": "Err: Multi String Over-Current",   "offset": 18, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+        # Battery Errors — expanded to individual 1-bit flags (error_group for Not Valid check)
+        {"name": "Err: Sngl Cell Over-Charge",    "offset": 8,  "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bat"},
+        {"name": "Err: Multi Cell Over-Charge",    "offset": 9,  "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bat"},
+        {"name": "Err: Sngl Cell Over-Discharge",  "offset": 10, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bat"},
+        {"name": "Err: Multi Cell Over-Discharge",  "offset": 11, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bat"},
+        {"name": "Err: Sngl Cell Over-Temp",       "offset": 12, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bat"},
+        {"name": "Err: Multi Cell Over-Temp",       "offset": 13, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bat"},
+        {"name": "Err: Cell Temp Critical",         "offset": 14, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bat"},
+        {"name": "Err: Battery Over-Charge",        "offset": 15, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bat"},
+        {"name": "Err: Battery Over-Discharge",     "offset": 16, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bat"},
+        {"name": "Err: Sngl String Over-Current",   "offset": 17, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bat"},
+        {"name": "Err: Multi String Over-Current",   "offset": 18, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bat"},
         {"name": "BMS Status",          "offset": 24, "length": 3,  "scale": 1.0, "bias": 0, "unit": "",  "type": "enum",
-         "enum": {0: "Power ON", 1: "Standby", 2: "Operational", 3: "Maintenance", 4: "Self-Test", 5: "Safe", 7: "Not Valid"}},
+         "enum": {0: "Power ON", 1: "Standby", 2: "Operational", 3: "Maintenance", 4: "Self-Test", 5: "Safe", 6: "Not Used", 7: "Not Valid"}},
         {"name": "Balance Status",      "offset": 27, "length": 2,  "scale": 1.0, "bias": 0, "unit": "",  "type": "enum",
          "enum": {0: "Inactive", 1: "Cell to Cell", 2: "Pack to Cell", 3: "Not Valid"}},
-        # BMS Errors — expanded to individual 1-bit flags
-        {"name": "Err: Balance System",              "offset": 32, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
-        {"name": "Err: Battery Monitoring",           "offset": 33, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+        # BMS Errors — expanded to individual 1-bit flags (error_group for Not Valid check)
+        {"name": "Err: Balance System",              "offset": 32, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bms"},
+        {"name": "Err: Battery Monitoring",           "offset": 33, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bms"},
         {"name": "Battery SoC",         "offset": 48, "length": 8,  "scale": 0.5, "bias": 0, "unit": "%", "type": "numeric", "invalid": 0xFF},
         {"name": "Battery SoH",         "offset": 56, "length": 8,  "scale": 0.5, "bias": 0, "unit": "%", "type": "numeric", "invalid": 0xFF},
         {"name": "Rec. Charge Current", "offset": 64, "length": 8,  "scale": 0.5, "bias": 0, "unit": "%", "type": "numeric", "invalid": 0xFF},
@@ -718,6 +749,21 @@ class GraphManager(QObject):
             big_val |= (w & 0xFFFF) << (i * 16)
         mask = (1 << length) - 1
         return (big_val >> offset) & mask
+
+    def _is_error_group_not_valid(self, words, group):
+        """Check if an error flag group is in a 'Not Valid' / init state.
+        group: 'bat' for Battery Errors (offset 8, 16b) or 'bms' for BMS Errors (offset 32, 16b).
+        Returns True if the full 16-bit error field matches a Not Valid pattern."""
+        if group == "bat":
+            fld = self._BAT_ERRORS_FIELD
+            patterns = self._BAT_ERRORS_NOT_VALID
+        elif group == "bms":
+            fld = self._BMS_ERRORS_FIELD
+            patterns = self._BMS_ERRORS_NOT_VALID
+        else:
+            return False
+        raw16 = self._extract_1553_bits(words, fld["offset"], fld["length"])
+        return raw16 in patterns
 
     @staticmethod
     def _parse_1553_cw(cw_str):
@@ -1541,10 +1587,13 @@ class GraphManager(QObject):
                 wi_old = prev_rec.get("words_int", []) if prev_rec else []
                 if cw and cw.get("sa") == 3 and cw.get("tr") == "T" and wi_new and wi_old:
                     decoded_diffs = []
+                    _nv_new = {g: self._is_error_group_not_valid(wi_new, g) for g in ("bat", "bms")}
+                    _nv_old = {g: self._is_error_group_not_valid(wi_old, g) for g in ("bat", "bms")}
                     for field in self._ICD_HK_FIELDS:
                         old_raw = self._extract_1553_bits(wi_old, field["offset"], field["length"])
                         new_raw = self._extract_1553_bits(wi_new, field["offset"], field["length"])
                         if old_raw != new_raw:
+                            eg = field.get("error_group")
                             if field["type"] == "enum":
                                 enums = field.get("enum", {})
                                 decoded_diffs.append({
@@ -1553,10 +1602,12 @@ class GraphManager(QObject):
                                     "new": enums.get(new_raw, str(new_raw)),
                                 })
                             elif field["type"] == "flag":
+                                old_sup = bool(eg and _nv_old.get(eg))
+                                new_sup = bool(eg and _nv_new.get(eg))
                                 decoded_diffs.append({
                                     "field": field["name"],
-                                    "old": "YES" if old_raw else "no",
-                                    "new": "YES" if new_raw else "no",
+                                    "old": "n/a" if old_sup else ("YES" if old_raw else "no"),
+                                    "new": "n/a" if new_sup else ("YES" if new_raw else "no"),
                                 })
                             elif field["type"] == "numeric":
                                 old_val = self._decode_1553_field(wi_old, field)
@@ -1719,6 +1770,18 @@ class GraphManager(QObject):
                 })
                 bat_buf_idx = {}
 
+        # Pre-build sorted HK line numbers for binary search
+        _hk_lines_sorted = []
+        for ri in hk_indices:
+            _hk_lines_sorted.append(records[ri].get("line_no", 0))
+
+        # Restore persisted bookmarks for this log file
+        log_file = self._meta.get(graph_id, {}).get("log_file", "")
+        bm_key = "bookmarks_" + os.path.basename(log_file) if log_file else ""
+        saved_bm = set()
+        if bm_key:
+            saved_bm = set(self._meta.get(graph_id, {}).get(bm_key, []))
+
         self._1553_cache = {
             "graph_id": graph_id, "records": records, "t0": t0,
             "hk_indices": hk_indices, "raw_lines": raw_lines,
@@ -1728,7 +1791,9 @@ class GraphManager(QObject):
             "line_to_rec": line_to_rec,
             "bat_cycles": bat_cycles,
             "bat_cycle_list": bat_cycle_list,
-            "bookmarks": set(),
+            "bookmarks": saved_bm,
+            "_hk_lines_sorted": _hk_lines_sorted,
+            "_decode_cache": {},  # line_no → decode result
         }
 
         return {
@@ -1768,14 +1833,27 @@ class GraphManager(QObject):
             prev_wi = cache["records"][prev_rec_idx].get("words_int", [])
 
         fields = []
+        # Pre-compute Not Valid state for each error group once
+        _nv_cache = {}
+        for grp in ("bat", "bms"):
+            _nv_cache[grp] = self._is_error_group_not_valid(wi, grp)
+
         for field in self._ICD_HK_FIELDS:
             raw = self._extract_1553_bits(wi, field["offset"], field["length"])
             decoded = self._decode_1553_field(wi, field)
             entry = {"name": field["name"], "raw": raw, "type": field["type"]}
+
+            eg = field.get("error_group")
+            suppressed = bool(eg and _nv_cache.get(eg))
+            entry["suppressed"] = suppressed
+
             if field["type"] == "enum":
                 entry["value"] = field.get("enum", {}).get(raw, f"Unknown({raw})")
             elif field["type"] == "flag":
-                entry["value"] = "YES" if raw else "no"
+                if suppressed:
+                    entry["value"] = "n/a"
+                else:
+                    entry["value"] = "YES" if raw else "no"
             elif field["type"] == "numeric":
                 entry["value"] = f"{decoded:.1f}" if decoded == decoded else "Not Valid"
                 if field.get("unit"):
@@ -1791,6 +1869,8 @@ class GraphManager(QObject):
 
             # Tooltip with field metadata
             tip_parts = []
+            if suppressed:
+                tip_parts.append("⚠ Grupo de errores no válido (patrón de inicialización)")
             if field["type"] == "enum":
                 tip_parts.append("Tipo: Enumeración")
                 vals = ", ".join(f"{v}={k}" for k, v in sorted(field.get("enum", {}).items()))
@@ -1880,26 +1960,19 @@ class GraphManager(QObject):
 
     @Slot(str, int, result=int)
     def getHKIndexFromRawLine(self, graph_id: str, line_no: int) -> int:
-        """Dado un número de línea cruda, devuelve el índice HK más cercano anterior o igual."""
+        """Dado un número de línea cruda, devuelve el índice HK más cercano anterior o igual.
+        Uses binary search on pre-built sorted line list — O(log n)."""
         cache = getattr(self, "_1553_cache", None)
         if not cache or cache.get("graph_id") != graph_id:
             self.analyze1553(graph_id)
             cache = getattr(self, "_1553_cache", None)
             if not cache:
                 return -1
-        hk_indices = cache.get("hk_indices", [])
-        records = cache.get("records", [])
-        if not hk_indices or not records:
+        hk_lines = cache.get("_hk_lines_sorted", [])
+        if not hk_lines:
             return -1
-        best_idx = -1
-        best_line = -1
-        for i, rec_idx in enumerate(hk_indices):
-            rec = records[rec_idx]
-            ln = rec.get("line_no", -1)
-            if ln <= line_no and ln > best_line:
-                best_idx = i
-                best_line = ln
-        return best_idx
+        idx = bisect.bisect_right(hk_lines, line_no) - 1
+        return idx if idx >= 0 else -1
 
     @Slot(str, int, result="QVariant")
     def decodeRecordAtLine(self, graph_id: str, line_no: int):
@@ -1907,13 +1980,17 @@ class GraphManager(QObject):
         Returns {record_num, time_str, msg_type, msg_name, bus, warn, error,
                  cw: {rt,tr,sa,wc}, words_hex: [...],
                  decoded_fields: [{name, value, raw_hex, type, changed}]}
-        or empty dict if no record found."""
+        or empty dict if no record found. Results are cached per line."""
         cache = getattr(self, "_1553_cache", None)
         if not cache or cache.get("graph_id") != graph_id:
             self.analyze1553(graph_id)
             cache = getattr(self, "_1553_cache", None)
             if not cache:
                 return {}
+        # Check decode cache first
+        dc = cache.get("_decode_cache", {})
+        if line_no in dc:
+            return dc[line_no]
         line_to_rec = cache.get("line_to_rec", {})
         rec_i = line_to_rec.get(line_no, -1)
         if rec_i < 0:
@@ -2026,12 +2103,14 @@ class GraphManager(QObject):
                 entry["value"] = str(raw)
             decoded.append(entry)
         result["decoded_fields"] = decoded
+        dc[line_no] = result
         return result
 
-    @Slot(str, str, result="QVariantList")
-    def findRawLogLines(self, graph_id: str, query: str):
+    @Slot(str, str, bool, result="QVariantList")
+    def findRawLogLines(self, graph_id: str, query: str, use_regex: bool = False):
         """Search raw log lines for a text query (case-insensitive).
-        Returns list of {line_no, text} for up to 500 matches."""
+        When use_regex is True, query is treated as a regex pattern.
+        Returns list of {line_no, text, match_start, match_end} for up to 500 matches."""
         cache = getattr(self, "_1553_cache", None)
         if not cache or cache.get("graph_id") != graph_id:
             self.analyze1553(graph_id)
@@ -2039,29 +2118,61 @@ class GraphManager(QObject):
             if not cache:
                 return []
         parsed = cache.get("parsed_lines", [])
-        q = query.lower()
         results = []
-        for i, p in enumerate(parsed):
-            if q in p["text"].lower():
-                results.append({"line_no": i, "text": p["text"].strip()})
-                if len(results) >= 500:
-                    break
+        if use_regex:
+            try:
+                pattern = re.compile(query, re.IGNORECASE)
+            except re.error:
+                return []
+            for i, p in enumerate(parsed):
+                m = pattern.search(p["text"])
+                if m:
+                    results.append({"line_no": i, "text": p["text"].strip(),
+                                    "match_start": m.start(), "match_end": m.end()})
+                    if len(results) >= 500:
+                        break
+        else:
+            q = query.lower()
+            for i, p in enumerate(parsed):
+                idx = p["text"].lower().find(q)
+                if idx >= 0:
+                    results.append({"line_no": i, "text": p["text"].strip(),
+                                    "match_start": idx, "match_end": idx + len(q)})
+                    if len(results) >= 500:
+                        break
         return results
 
     # ── Phase 2: Bookmarks, Error Navigation, Filtering ──
 
     @Slot(str, int, result=bool)
     def toggleBookmark(self, graph_id: str, line_no: int) -> bool:
-        """Toggle a bookmark on a raw-log line. Returns True if now bookmarked."""
+        """Toggle a bookmark on a raw-log line. Returns True if now bookmarked.
+        Persists bookmarks to graph metadata."""
         cache = getattr(self, "_1553_cache", None)
         if not cache or cache.get("graph_id") != graph_id:
             return False
         bm = cache.get("bookmarks", set())
         if line_no in bm:
             bm.discard(line_no)
-            return False
-        bm.add(line_no)
-        return True
+            result = False
+        else:
+            bm.add(line_no)
+            result = True
+        # Persist to meta
+        self._persist_bookmarks(graph_id)
+        return result
+
+    def _persist_bookmarks(self, graph_id: str):
+        """Save current bookmarks to graph metadata for persistence."""
+        cache = getattr(self, "_1553_cache", None)
+        if not cache:
+            return
+        bm = cache.get("bookmarks", set())
+        log_file = self._meta.get(graph_id, {}).get("log_file", "")
+        if log_file and graph_id in self._meta:
+            bm_key = "bookmarks_" + os.path.basename(log_file)
+            self._meta[graph_id][bm_key] = sorted(bm)
+            self._save_meta()
 
     @Slot(str, int, result=bool)
     def isBookmarked(self, graph_id: str, line_no: int) -> bool:
@@ -2180,6 +2291,31 @@ class GraphManager(QObject):
                     counts["warnings"] += 1
         return counts
 
+    def _get_filtered_indices(self, graph_id: str, filter_json: str):
+        """Get or build cached list of line indices that pass the filter."""
+        import json as _json
+        cache = getattr(self, "_1553_cache", None)
+        if not cache or cache.get("graph_id") != graph_id:
+            return []
+        fc = cache.get("_filtered_cache")
+        if fc and fc.get("filter_json") == filter_json:
+            return fc["indices"]
+        parsed = cache.get("parsed_lines", [])
+        try:
+            filters = _json.loads(filter_json)
+        except Exception:
+            filters = {}
+        indices = []
+        for i, p in enumerate(parsed):
+            if not p["is_record_start"] and p["rec_idx"] < 0:
+                indices.append(i)
+                continue
+            mt = p["msg_type"]
+            if not mt or filters.get(mt, True):
+                indices.append(i)
+        cache["_filtered_cache"] = {"filter_json": filter_json, "indices": indices}
+        return indices
+
     @Slot(str, str, int, int, result="QVariantList")
     def getFilteredRawLogPage(self, graph_id: str, filter_json: str,
                               start_idx: int, count: int):
@@ -2187,33 +2323,16 @@ class GraphManager(QObject):
         filter_json: JSON object like '{"hk":true,"cmd":true,"fb":false,...}'
         Returns list of line entries matching the filter, paginated.
         Each entry includes original line_no for positioning."""
-        import json as _json
         cache = getattr(self, "_1553_cache", None)
         if not cache or cache.get("graph_id") != graph_id:
             return []
         parsed = cache.get("parsed_lines", [])
-        try:
-            filters = _json.loads(filter_json)
-        except Exception:
+        filtered = self._get_filtered_indices(graph_id, filter_json)
+        if not filtered:
             return []
 
-        # Build filtered line indices
-        filtered = []
-        for i, p in enumerate(parsed):
-            # Non-record lines: always show (separators, headers)
-            if not p["is_record_start"] and p["rec_idx"] < 0:
-                filtered.append(i)
-                continue
-            # Lines belonging to a record: check msg_type filter
-            mt = p["msg_type"]
-            if not mt:
-                filtered.append(i)
-                continue
-            if filters.get(mt, True):
-                filtered.append(i)
-
         # Paginate
-        start_idx = max(0, min(start_idx, len(filtered) - 1)) if filtered else 0
+        start_idx = max(0, min(start_idx, len(filtered) - 1))
         end = min(start_idx + count, len(filtered))
         result = []
         for j in range(start_idx, end):
@@ -2235,24 +2354,22 @@ class GraphManager(QObject):
     @Slot(str, str, result=int)
     def getFilteredRawLogTotal(self, graph_id: str, filter_json: str) -> int:
         """Return total number of lines after filtering by message type."""
-        import json as _json
-        cache = getattr(self, "_1553_cache", None)
-        if not cache or cache.get("graph_id") != graph_id:
-            return 0
-        parsed = cache.get("parsed_lines", [])
-        try:
-            filters = _json.loads(filter_json)
-        except Exception:
-            return 0
-        total = 0
-        for p in parsed:
-            if not p["is_record_start"] and p["rec_idx"] < 0:
-                total += 1
-                continue
-            mt = p["msg_type"]
-            if not mt or filters.get(mt, True):
-                total += 1
-        return total
+        return len(self._get_filtered_indices(graph_id, filter_json))
+
+    @Slot(str, str, int, result=int)
+    def getFilteredIndexOf(self, graph_id: str, filter_json: str,
+                           real_line_no: int) -> int:
+        """Return the filtered index for a given real line number, or nearest."""
+        indices = self._get_filtered_indices(graph_id, filter_json)
+        if not indices:
+            return -1
+        idx = bisect.bisect_left(indices, real_line_no)
+        if idx < len(indices) and indices[idx] == real_line_no:
+            return idx
+        # Return nearest visible index
+        if idx < len(indices):
+            return idx
+        return len(indices) - 1
 
     # Color palette for bit-map field visualization (22 fields max)
     _FIELD_COLORS = [
@@ -2288,17 +2405,22 @@ class GraphManager(QObject):
         total_bits = n_words * 16
         bit_field_map = [-1] * total_bits  # -1 = reserved
 
+        # Pre-compute Not Valid state for error groups
+        _nv_cache = {grp: self._is_error_group_not_valid(wi, grp) for grp in ("bat", "bms")}
+
         fields_info = []
         for fi, field in enumerate(self._ICD_HK_FIELDS):
             off = field["offset"]
             length = field["length"]
             color = self._FIELD_COLORS[fi % len(self._FIELD_COLORS)]
+            eg = field.get("error_group")
+            suppressed = bool(eg and _nv_cache.get(eg))
             # Decode the field value
             raw = self._extract_1553_bits(wi, off, length)
             if field["type"] == "enum":
                 decoded = field.get("enum", {}).get(raw, f"Unknown({raw})")
             elif field["type"] == "flag":
-                decoded = "YES" if raw else "no"
+                decoded = "n/a" if suppressed else ("YES" if raw else "no")
             elif field["type"] == "numeric":
                 val = self._decode_1553_field(wi, field)
                 unit = field.get("unit", "")
@@ -2309,6 +2431,7 @@ class GraphManager(QObject):
                 "name": field["name"], "color": color,
                 "offset": off, "length": length, "type": field["type"],
                 "decoded": decoded, "raw_hex": f"0x{raw:02X}",
+                "suppressed": suppressed,
             })
             for b in range(length):
                 if off + b < total_bits:
@@ -2334,6 +2457,7 @@ class GraphManager(QObject):
                     "field_type": fields_info[fi]["type"] if fi >= 0 else "",
                     "is_reserved": fi < 0,
                     "offset": global_bit,
+                    "suppressed": fields_info[fi]["suppressed"] if fi >= 0 else False,
                 })
             words_data.append({"hex": hex_str, "bits": bits, "word_index": w_idx})
 
@@ -2559,6 +2683,77 @@ class GraphManager(QObject):
         result_data["total_cycles"] = n
         cache["bat_timeseries"] = {"max_points": max_points, "data": result_data}
         return result_data
+
+    @Slot(str, str, int, result="QVariant")
+    def getBatHeatmapData(self, graph_id: str, field_name: str, max_cols: int = 150):
+        """Return heatmap matrix: value[module][time] for a given field.
+        field_name: 'Voltage', 'Current', 'Temperature', 'SoC', 'SOHC', 'SOHR'
+        Returns {times: [...], modules: 24, data: [[v00,v01,...],[v10,...],...],
+                 vmin, vmax, unit}."""
+        cache = getattr(self, "_1553_cache", None)
+        if not cache or cache.get("graph_id") != graph_id:
+            self.analyze1553(graph_id)
+            cache = getattr(self, "_1553_cache", None)
+            if not cache:
+                return {"times": [], "modules": 0, "data": [], "vmin": 0, "vmax": 0, "unit": ""}
+
+        bat_list = cache.get("bat_cycle_list", [])
+        if not bat_list:
+            return {"times": [], "modules": 0, "data": [], "vmin": 0, "vmax": 0, "unit": ""}
+
+        t0 = cache["t0"]
+        n = len(bat_list)
+        bm = self._ICD_BAT_MODULE
+
+        # Find field def for unit
+        unit = ""
+        for fdef in bm["fields"]:
+            if fdef["name"] == field_name:
+                unit = fdef.get("unit", "")
+                break
+
+        # Downsample time axis
+        if n <= max_cols:
+            sample = list(range(n))
+        else:
+            step = n / max_cols
+            sample = [int(i * step) for i in range(max_cols)]
+            if sample[-1] != n - 1:
+                sample.append(n - 1)
+
+        times = []
+        # data[module_idx][time_idx]
+        data = [[] for _ in range(bm["n_modules"])]
+        vmin = float("inf")
+        vmax = float("-inf")
+
+        for si in sample:
+            cycle = bat_list[si]
+            times.append(round(cycle["time"] - t0, 3))
+            modules = self._decode_bat_cycle(cycle["payload"])
+            for mi, mod in enumerate(modules):
+                val = 0
+                for f in mod["fields"]:
+                    if f["name"] == field_name:
+                        val = f["numeric"]
+                        break
+                data[mi].append(round(val, 2))
+                if val == val:  # not NaN
+                    vmin = min(vmin, val)
+                    vmax = max(vmax, val)
+
+        if vmin == float("inf"):
+            vmin = 0
+            vmax = 1
+
+        return {
+            "times": times,
+            "modules": bm["n_modules"],
+            "data": data,
+            "vmin": round(vmin, 2),
+            "vmax": round(vmax, 2),
+            "unit": unit,
+        }
 
     @Slot(str, result="QVariant")
     def getBatStats(self, graph_id: str):

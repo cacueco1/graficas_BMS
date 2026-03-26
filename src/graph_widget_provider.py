@@ -8,6 +8,7 @@ bar, area, step, moving_avg, trend), and nearest-point lookup.
 """
 
 import json
+import os
 import html
 import numpy as np
 from PySide6.QtCore import QObject, Slot, QSize, Qt
@@ -455,3 +456,116 @@ class GraphWidgetProvider(QObject):
             QGuiApplication.clipboard().setPixmap(pixmap)
         except Exception as e:
             print(f"Clipboard error: {e}")
+
+    @Slot(str, str, result=str)
+    def exportAllDecodedCsv(self, graph_id: str, save_path: str) -> str:
+        """Export ALL decoded 1553 parameters to a single CSV.
+        Returns '' on success or error message."""
+        try:
+            gm = self._graph_manager
+            meta = gm._meta.get(graph_id, {})
+            log_file = meta.get("log_file", "")
+            if not log_file or not os.path.exists(log_file):
+                return "Log file not found"
+
+            # Get all available decoded columns
+            raw_cols = gm._get_1553_columns(log_file)
+            if not raw_cols:
+                return "No decoded columns found"
+
+            all_indices = [c["index"] for c in raw_cols]
+            col_names = [c["name"] for c in raw_cols]
+            col_units = [c.get("unit", "") for c in raw_cols]
+
+            # Load data for ALL columns in a single pass
+            data = gm._load_1553_data(log_file, all_indices)
+            x = data.get("x", [])
+            series = data.get("series", [])
+            y = data.get("y", [])
+
+            if not x:
+                return "No data"
+
+            with open(save_path, "w", encoding="utf-8") as f:
+                # Header row: names
+                headers = ["Time (s)"] + [
+                    f"{n} ({u})" if u else n
+                    for n, u in zip(col_names, col_units)
+                ]
+                f.write(",".join(headers) + "\n")
+
+                # Data rows
+                if series and len(series) > 1:
+                    for ri in range(len(x)):
+                        row = [str(x[ri])]
+                        for s in series:
+                            sy = s.get("y", [])
+                            row.append(str(sy[ri]) if ri < len(sy) else "")
+                        f.write(",".join(row) + "\n")
+                elif y:
+                    for xi, yi in zip(x, y):
+                        f.write(f"{xi},{yi}\n")
+
+            return ""
+        except Exception as e:
+            return str(e)
+
+    @Slot(str, result=str)
+    def getAllDecodedStats(self, graph_id: str) -> str:
+        """Compute stats for ALL decoded 1553 parameters.
+        Returns JSON array of {name, unit, min, max, mean, std, count}."""
+        try:
+            gm = self._graph_manager
+            meta = gm._meta.get(graph_id, {})
+            log_file = meta.get("log_file", "")
+            if not log_file or not os.path.exists(log_file):
+                return "[]"
+
+            raw_cols = gm._get_1553_columns(log_file)
+            if not raw_cols:
+                return "[]"
+
+            all_indices = [c["index"] for c in raw_cols]
+            data = gm._load_1553_data(log_file, all_indices)
+            x = data.get("x", [])
+            series = data.get("series", [])
+            y = data.get("y", [])
+
+            if not x:
+                return "[]"
+
+            results = []
+            if series and len(series) > 1:
+                for ci, s in enumerate(series):
+                    sy = np.array(s.get("y", []), dtype=float)
+                    valid = sy[~np.isnan(sy)]
+                    if len(valid) == 0:
+                        continue
+                    col = raw_cols[ci] if ci < len(raw_cols) else {}
+                    results.append({
+                        "name": col.get("name", f"Col {ci}"),
+                        "unit": col.get("unit", ""),
+                        "min": round(float(valid.min()), 4),
+                        "max": round(float(valid.max()), 4),
+                        "mean": round(float(valid.mean()), 4),
+                        "std": round(float(valid.std()), 4),
+                        "count": int(len(valid)),
+                    })
+            elif y:
+                ya = np.array(y, dtype=float)
+                valid = ya[~np.isnan(ya)]
+                if len(valid) > 0:
+                    col = raw_cols[0] if raw_cols else {}
+                    results.append({
+                        "name": col.get("name", "Value"),
+                        "unit": col.get("unit", ""),
+                        "min": round(float(valid.min()), 4),
+                        "max": round(float(valid.max()), 4),
+                        "mean": round(float(valid.mean()), 4),
+                        "std": round(float(valid.std()), 4),
+                        "count": int(len(valid)),
+                    })
+
+            return json.dumps(results)
+        except Exception as e:
+            return "[]"
