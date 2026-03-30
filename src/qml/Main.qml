@@ -35,6 +35,9 @@ ApplicationWindow {
     property real syncZoomXMax: NaN
     property string _syncSourcePanel: ""   // graphId of panel that triggered sync
 
+    // ── Timeline multi-graph signal ──
+    signal timelineAdd(string gid, string mode)
+
     function broadcastZoomX(sourceGraphId, xMin, xMax) {
         if (!zoomSyncEnabled || selectedGraphIds.length < 2) return
         _syncSourcePanel = sourceGraphId
@@ -490,7 +493,14 @@ ApplicationWindow {
                             propagateComposedEvents: true
                             z: -1
                             onClicked: function(mouse) {
-                                if (mouse.modifiers & Qt.ControlModifier) {
+                                // AltGr on Windows = Ctrl+Alt
+                                var isAltGr = (mouse.modifiers & Qt.ControlModifier) && (mouse.modifiers & Qt.AltModifier)
+                                var isAlt = !isAltGr && (mouse.modifiers & Qt.AltModifier)
+                                if (isAlt && focusedGraphId !== "" && focusedGraphId !== model.id) {
+                                    root.timelineAdd(model.id, "gaps")
+                                } else if (isAltGr && focusedGraphId !== "" && focusedGraphId !== model.id) {
+                                    root.timelineAdd(model.id, "consecutive")
+                                } else if (mouse.modifiers & Qt.ControlModifier) {
                                     toggleSelection(model.id)
                                 } else {
                                     setSelection(model.id)
@@ -816,6 +826,10 @@ ApplicationWindow {
             property string combineTitle: ""  // title for combined view
             property string graphType: "line" // line|scatter|line_dots|bar|area|step|moving_avg|trend
             property bool is1553: false        // true for 1553 bus monitor analysis view
+
+            // ── Timeline mode (shared by 1553 and COM/CSV) ──
+            property var panelTimelineIds: []
+            property string panelTimelineMode: ""  // "", "gaps", "consecutive"
             property var analysisData: null    // cached 1553 analysis results
             property int hkIndex: -1           // current HK record navigator index
             property int hkCount: 0            // total HK records
@@ -868,10 +882,8 @@ ApplicationWindow {
             readonly property var markerColors: ["#ef4444", "#f59e0b", "#10b981", "#3b82f6", "#ec4899", "#8b5cf6"]
             property int nextMarkerIdx: 0
 
-            // Models: markers {dataX, color}, vAreas {x1,x2,color}, hAreas {y1,y2,color}
+            // Models: markers {dataX, color}
             ListModel { id: markersModel }
-            ListModel { id: vAreasModel }
-            ListModel { id: hAreasModel }
             ListModel { id: thresholdsModel }
 
             // Load saved thresholds when graph changes
@@ -910,26 +922,8 @@ ApplicationWindow {
                 markersModel.append({ dataX: midX, mcolor: c })
             }
 
-            function addVerticalArea() {
-                if (isNaN(zoomXMin)) return
-                var range = zoomXMax - zoomXMin
-                var c = markerColors[nextMarkerIdx % markerColors.length]
-                nextMarkerIdx++
-                vAreasModel.append({ x1: zoomXMin + range * 0.3, x2: zoomXMin + range * 0.7, acolor: c })
-            }
-
-            function addHorizontalArea() {
-                if (isNaN(zoomYMin)) return
-                var range = zoomYMax - zoomYMin
-                var c = markerColors[nextMarkerIdx % markerColors.length]
-                nextMarkerIdx++
-                hAreasModel.append({ y1: zoomYMin + range * 0.3, y2: zoomYMin + range * 0.7, acolor: c })
-            }
-
             function clearAnnotations() {
                 markersModel.clear()
-                vAreasModel.clear()
-                hAreasModel.clear()
                 nextMarkerIdx = 0
             }
 
@@ -1003,8 +997,28 @@ ApplicationWindow {
                 panelGraphImage.refreshGraph()
             }
 
+            // ── Panel-level timeline signal listener ──
+            Connections {
+                target: root
+                function onTimelineAdd(gid, mode) {
+                    if (panel.graphId !== focusedGraphId) return
+                    if (panel.is1553) return  // 1553 handled by chartsView
+                    // COM/CSV: manage timeline at panel level
+                    var arr = panel.panelTimelineIds.slice()
+                    if (arr.indexOf(gid) >= 0) return
+                    if (arr.length === 0) arr.push(panel.graphId)
+                    arr.push(gid)
+                    panel.panelTimelineIds = arr
+                    panel.panelTimelineMode = mode
+                    genericTimeline.doPlot()
+                }
+            }
+
             onGraphIdChanged: {
                 if (graphId !== "") {
+                    // Reset timeline on graph switch
+                    panelTimelineIds = []
+                    panelTimelineMode = ""
                     var meta = graphManager.getGraphMeta(graphId)
                     is1553 = (meta.format === "1553")
                     if (is1553) {
@@ -1204,18 +1218,6 @@ ApplicationWindow {
                     contentItem: Text { text: parent.text; color: colors.text || "#e2e8f0"; font.pixelSize: 13; leftPadding: 8 }
                 }
                 MenuItem {
-                    text: tr("add_v_area")
-                    onTriggered: panel.addVerticalArea()
-                    background: Rectangle { color: parent.highlighted ? (colors.hover || "#334155") : "transparent"; radius: 6 }
-                    contentItem: Text { text: parent.text; color: colors.text || "#e2e8f0"; font.pixelSize: 13; leftPadding: 8 }
-                }
-                MenuItem {
-                    text: tr("add_h_area")
-                    onTriggered: panel.addHorizontalArea()
-                    background: Rectangle { color: parent.highlighted ? (colors.hover || "#334155") : "transparent"; radius: 6 }
-                    contentItem: Text { text: parent.text; color: colors.text || "#e2e8f0"; font.pixelSize: 13; leftPadding: 8 }
-                }
-                MenuItem {
                     text: "Añadir umbral"
                     onTriggered: panel.addThreshold()
                     background: Rectangle { color: parent.highlighted ? (colors.hover || "#334155") : "transparent"; radius: 6 }
@@ -1223,7 +1225,7 @@ ApplicationWindow {
                 }
                 MenuItem {
                     text: tr("clear_annotations")
-                    enabled: markersModel.count > 0 || vAreasModel.count > 0 || hAreasModel.count > 0
+                    enabled: markersModel.count > 0
                     onTriggered: panel.clearAnnotations()
                     background: Rectangle { color: parent.highlighted ? (colors.hover || "#334155") : "transparent"; radius: 6 }
                     contentItem: Text {
@@ -1494,6 +1496,7 @@ ApplicationWindow {
                         anchors.bottomMargin: 4
                         fillMode: Image.Stretch
                         cache: false
+                        visible: panel.panelTimelineMode === ""
                         property int cacheBust: 0
 
                         // Re-render when a graph is renamed so the title updates
@@ -1583,6 +1586,7 @@ ApplicationWindow {
                         id: graphMouseArea
                         anchors.fill: panelGraphImage
                         hoverEnabled: true
+                        visible: panel.panelTimelineMode === ""
                         acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                         propagateComposedEvents: true
 
@@ -2011,192 +2015,6 @@ ApplicationWindow {
                     }
 
                     // ═══════════════════════════════════════
-                    //  VERTICAL AREAS OF INTEREST
-                    // ═══════════════════════════════════════
-                    Repeater {
-                        model: vAreasModel
-                        delegate: Item {
-                            id: vAreaDelegate
-                            anchors.fill: panelGraphImage
-                            z: 3
-                            visible: !isNaN(panel.zoomXMin)
-
-                            property real px1: panel.dataToPixelX(model.x1)
-                            property real px2: panel.dataToPixelX(model.x2)
-
-                            // Filled area between the two lines
-                            Rectangle {
-                                x: Math.min(vAreaDelegate.px1, vAreaDelegate.px2)
-                                y: panelGraphImage.plotTop * panelGraphImage.height
-                                width: Math.abs(vAreaDelegate.px2 - vAreaDelegate.px1)
-                                height: (panelGraphImage.plotBottom - panelGraphImage.plotTop) * panelGraphImage.height
-                                color: model.acolor
-                                opacity: 0.12
-                            }
-
-                            // Left edge
-                            Rectangle {
-                                id: vAreaLeft
-                                x: vAreaDelegate.px1 - 1
-                                y: panelGraphImage.plotTop * panelGraphImage.height
-                                width: 2
-                                height: (panelGraphImage.plotBottom - panelGraphImage.plotTop) * panelGraphImage.height
-                                color: model.acolor
-                                opacity: 0.45
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    anchors.margins: -4
-                                    cursorShape: Qt.SizeHorCursor
-                                    drag.target: parent
-                                    drag.axis: Drag.XAxis
-                                    drag.minimumX: panelGraphImage.plotLeft * panelGraphImage.width - 1
-                                    drag.maximumX: panelGraphImage.plotRight * panelGraphImage.width - 1
-                                    onPositionChanged: {
-                                        var newDataX = panel.pixelToDataX(vAreaLeft.x + 1)
-                                        vAreasModel.setProperty(model.index, "x1", newDataX)
-                                    }
-                                }
-                            }
-
-                            // Right edge
-                            Rectangle {
-                                id: vAreaRight
-                                x: vAreaDelegate.px2 - 1
-                                y: panelGraphImage.plotTop * panelGraphImage.height
-                                width: 2
-                                height: (panelGraphImage.plotBottom - panelGraphImage.plotTop) * panelGraphImage.height
-                                color: model.acolor
-                                opacity: 0.45
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    anchors.margins: -4
-                                    cursorShape: Qt.SizeHorCursor
-                                    drag.target: parent
-                                    drag.axis: Drag.XAxis
-                                    drag.minimumX: panelGraphImage.plotLeft * panelGraphImage.width - 1
-                                    drag.maximumX: panelGraphImage.plotRight * panelGraphImage.width - 1
-                                    onPositionChanged: {
-                                        var newDataX = panel.pixelToDataX(vAreaRight.x + 1)
-                                        vAreasModel.setProperty(model.index, "x2", newDataX)
-                                    }
-                                }
-                            }
-
-                            // Delete button (top-right of area)
-                            Rectangle {
-                                x: Math.max(vAreaDelegate.px1, vAreaDelegate.px2) + 2
-                                y: panelGraphImage.plotTop * panelGraphImage.height
-                                width: 16; height: 16; radius: 8
-                                color: model.acolor
-                                opacity: 0.65
-                                visible: graphMouseArea.containsMouse
-                                z: 12
-
-                                Text { anchors.centerIn: parent; text: "×"; color: "#fff"; font.pixelSize: 12; font.bold: true }
-                                MouseArea {
-                                    anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                                    onClicked: vAreasModel.remove(model.index)
-                                }
-                            }
-                        }
-                    }
-
-                    // ═══════════════════════════════════════
-                    //  HORIZONTAL AREAS OF INTEREST
-                    // ═══════════════════════════════════════
-                    Repeater {
-                        model: hAreasModel
-                        delegate: Item {
-                            id: hAreaDelegate
-                            anchors.fill: panelGraphImage
-                            z: 3
-                            visible: !isNaN(panel.zoomYMin)
-
-                            property real py1: panel.dataToPixelY(model.y1)
-                            property real py2: panel.dataToPixelY(model.y2)
-
-                            // Filled area between the two lines
-                            Rectangle {
-                                x: panelGraphImage.plotLeft * panelGraphImage.width
-                                y: Math.min(hAreaDelegate.py1, hAreaDelegate.py2)
-                                width: (panelGraphImage.plotRight - panelGraphImage.plotLeft) * panelGraphImage.width
-                                height: Math.abs(hAreaDelegate.py2 - hAreaDelegate.py1)
-                                color: model.acolor
-                                opacity: 0.12
-                            }
-
-                            // Top edge
-                            Rectangle {
-                                id: hAreaTop
-                                x: panelGraphImage.plotLeft * panelGraphImage.width
-                                y: hAreaDelegate.py1 - 1
-                                width: (panelGraphImage.plotRight - panelGraphImage.plotLeft) * panelGraphImage.width
-                                height: 2
-                                color: model.acolor
-                                opacity: 0.45
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    anchors.margins: -4
-                                    cursorShape: Qt.SizeVerCursor
-                                    drag.target: parent
-                                    drag.axis: Drag.YAxis
-                                    drag.minimumY: panelGraphImage.plotTop * panelGraphImage.height - 1
-                                    drag.maximumY: panelGraphImage.plotBottom * panelGraphImage.height - 1
-                                    onPositionChanged: {
-                                        var newDataY = panel.pixelToDataY(hAreaTop.y + 1)
-                                        hAreasModel.setProperty(model.index, "y1", newDataY)
-                                    }
-                                }
-                            }
-
-                            // Bottom edge
-                            Rectangle {
-                                id: hAreaBottom
-                                x: panelGraphImage.plotLeft * panelGraphImage.width
-                                y: hAreaDelegate.py2 - 1
-                                width: (panelGraphImage.plotRight - panelGraphImage.plotLeft) * panelGraphImage.width
-                                height: 2
-                                color: model.acolor
-                                opacity: 0.45
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    anchors.margins: -4
-                                    cursorShape: Qt.SizeVerCursor
-                                    drag.target: parent
-                                    drag.axis: Drag.YAxis
-                                    drag.minimumY: panelGraphImage.plotTop * panelGraphImage.height - 1
-                                    drag.maximumY: panelGraphImage.plotBottom * panelGraphImage.height - 1
-                                    onPositionChanged: {
-                                        var newDataY = panel.pixelToDataY(hAreaBottom.y + 1)
-                                        hAreasModel.setProperty(model.index, "y2", newDataY)
-                                    }
-                                }
-                            }
-
-                            // Delete button
-                            Rectangle {
-                                x: panelGraphImage.plotRight * panelGraphImage.width + 2
-                                y: Math.min(hAreaDelegate.py1, hAreaDelegate.py2)
-                                width: 16; height: 16; radius: 8
-                                color: model.acolor
-                                opacity: 0.65
-                                visible: graphMouseArea.containsMouse
-                                z: 12
-
-                                Text { anchors.centerIn: parent; text: "×"; color: "#fff"; font.pixelSize: 12; font.bold: true }
-                                MouseArea {
-                                    anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                                    onClicked: hAreasModel.remove(model.index)
-                                }
-                            }
-                        }
-                    }
-
-                    // ═══════════════════════════════════════
                     //  VERTICAL MARKERS (draggable lines)
                     // ═══════════════════════════════════════
                     Repeater {
@@ -2351,7 +2169,317 @@ ApplicationWindow {
 
                     Connections {
                         target: themeManager
-                        function onThemeChanged() { panelGraphImage.reload() }
+                        function onThemeChanged() {
+                            if (panel.panelTimelineMode !== "") genericTimeline.doPlot()
+                            else panelGraphImage.reload()
+                        }
+                    }
+
+                    // ── Generic Timeline Canvas (COM/CSV) ──
+                    Item {
+                        id: genericTimeline
+                        anchors.fill: parent
+                        visible: panel.panelTimelineMode !== "" && !panel.is1553
+                        z: 10
+
+                        property var tlX: []
+                        property var tlSeries: []
+                        property var tlSegments: []
+                        property real tlT0: 0
+                        property real vxMin: 0
+                        property real vxMax: 1
+                        property real vyMin: 0
+                        property real vyMax: 1
+                        property real dxMin: 0
+                        property real dxMax: 1
+                        property real dyMin: 0
+                        property real dyMax: 1
+                        property bool tlReady: false
+
+                        function doPlot() {
+                            if (panel.panelTimelineIds.length < 2) { tlReady = false; return }
+                            var meta = graphManager.getGraphMeta(panel.graphId)
+                            var cols_list = meta.columns || []
+                            if (cols_list.length === 0) {
+                                var col = meta.column
+                                if (col !== undefined && col >= 0) cols_list = [col]
+                                else cols_list = [0]
+                            }
+                            var raw = graphManager.get1553TimelineData(
+                                JSON.stringify(panel.panelTimelineIds),
+                                JSON.stringify(cols_list), 4000,
+                                panel.panelTimelineMode)
+                            if (raw === "{}") { tlReady = false; return }
+                            var d = JSON.parse(raw)
+                            tlX = d.x; tlSeries = d.series
+                            tlT0 = d.t0 || 0; tlSegments = d.segments || []
+                            dxMin = d.xmin; dxMax = d.xmax
+                            dyMin = d.ymin; dyMax = d.ymax
+                            vxMin = d.xmin; vxMax = d.xmax
+                            vyMin = d.ymin; vyMax = d.ymax
+                            tlReady = true
+                            gtlCanvas.requestPaint()
+                        }
+
+                        function resetView() {
+                            vxMin = dxMin; vxMax = dxMax; vyMin = dyMin; vyMax = dyMax
+                            gtlCanvas.requestPaint()
+                        }
+
+                        function clearTimeline() {
+                            panel.panelTimelineIds = []
+                            panel.panelTimelineMode = ""
+                            tlReady = false; tlSegments = []
+                        }
+
+                        Canvas {
+                            id: gtlCanvas
+                            anchors.fill: parent
+                            anchors.margins: 4
+                            visible: genericTimeline.tlReady
+                            renderStrategy: Canvas.Threaded
+
+                            onWidthChanged: requestPaint()
+                            onHeightChanged: requestPaint()
+
+                            property real mLeft: 70
+                            property real mTop: 20
+                            property real mRight: 20
+                            property real mBottom: 30
+                            property real plotW: Math.max(1, width - mLeft - mRight)
+                            property real plotH: Math.max(1, height - mTop - mBottom)
+
+                            onPaint: {
+                                var ctx = getContext("2d")
+                                var w = width, h = height
+                                ctx.clearRect(0, 0, w, h)
+                                if (!genericTimeline.tlReady) return
+
+                                var xArr = genericTimeline.tlX
+                                var series = genericTimeline.tlSeries
+                                var n = xArr.length
+                                if (n < 2) return
+
+                                var ml = mLeft, mt = mTop, pw = plotW, ph = plotH
+                                var vxMin = genericTimeline.vxMin, vxMax = genericTimeline.vxMax
+                                var vyMin = genericTimeline.vyMin, vyMax = genericTimeline.vyMax
+                                var xRange = vxMax - vxMin || 1
+                                var yRange = vyMax - vyMin || 1
+
+                                // Background
+                                ctx.fillStyle = colors.graphBg || "#0f172a"
+                                ctx.fillRect(ml, mt, pw, ph)
+
+                                // Grid + Y labels
+                                var gridColor = colors.graphGrid || "#1e293b"
+                                ctx.lineWidth = 1
+                                function _niceStep(range, tgt) {
+                                    var rough = range / tgt
+                                    var mag = Math.pow(10, Math.floor(Math.log10(rough)))
+                                    var frac = rough / mag
+                                    if (frac <= 1.5) return mag
+                                    if (frac <= 3.5) return 2 * mag
+                                    if (frac <= 7.5) return 5 * mag
+                                    return 10 * mag
+                                }
+                                function _fmtAxis(v) {
+                                    var a = Math.abs(v)
+                                    if (a === 0) return "0"
+                                    if (a >= 10000) return v.toFixed(0)
+                                    if (a >= 100) return v.toFixed(1)
+                                    if (a >= 1) return v.toFixed(2)
+                                    return v.toPrecision(3)
+                                }
+                                var yStep = _niceStep(yRange, 5)
+                                var yStart = Math.ceil(vyMin / yStep) * yStep
+                                ctx.font = "10px Consolas"
+                                ctx.fillStyle = (colors.textSecondary || "#94a3b8") + "b0"
+                                ctx.textAlign = "right"; ctx.textBaseline = "middle"
+                                for (var yy = yStart; yy <= vyMax; yy += yStep) {
+                                    var py = mt + ph - ((yy - vyMin) / yRange) * ph
+                                    ctx.strokeStyle = gridColor; ctx.beginPath()
+                                    ctx.moveTo(ml, py); ctx.lineTo(ml + pw, py); ctx.stroke()
+                                    ctx.fillText(_fmtAxis(yy), ml - 6, py)
+                                }
+                                var xStep = _niceStep(xRange, 6)
+                                var xStart = Math.ceil(vxMin / xStep) * xStep
+                                ctx.textAlign = "center"; ctx.textBaseline = "top"
+                                for (var xx = xStart; xx <= vxMax; xx += xStep) {
+                                    var px = ml + ((xx - vxMin) / xRange) * pw
+                                    ctx.strokeStyle = gridColor; ctx.beginPath()
+                                    ctx.moveTo(px, mt); ctx.lineTo(px, mt + ph); ctx.stroke()
+                                    ctx.fillText(_fmtAxis(xx) + "s", px, mt + ph + 4)
+                                }
+
+                                // Border
+                                ctx.strokeStyle = (colors.border || "#334155") + "80"
+                                ctx.lineWidth = 1; ctx.strokeRect(ml, mt, pw, ph)
+
+                                // Clip
+                                ctx.save()
+                                ctx.beginPath(); ctx.rect(ml, mt, pw, ph); ctx.clip()
+
+                                // Segment separators
+                                if (genericTimeline.tlSegments.length > 1) {
+                                    var _segs = genericTimeline.tlSegments
+                                    var _segColors = ["#3b82f6", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6", "#06b6d4"]
+                                    for (var _si = 0; _si < _segs.length; _si++) {
+                                        var _seg = _segs[_si]
+                                        var _sx1 = ml + ((_seg.startX - vxMin) / xRange) * pw
+                                        var _sx2 = ml + ((_seg.endX - vxMin) / xRange) * pw
+                                        var _sCol = _segColors[_si % _segColors.length]
+                                        ctx.fillStyle = _sCol + "0a"
+                                        ctx.fillRect(_sx1, mt, _sx2 - _sx1, ph)
+                                        if (_si > 0) {
+                                            ctx.strokeStyle = _sCol + "60"
+                                            ctx.lineWidth = 1; ctx.setLineDash([5, 4])
+                                            ctx.beginPath(); ctx.moveTo(_sx1, mt); ctx.lineTo(_sx1, mt + ph); ctx.stroke()
+                                            ctx.setLineDash([])
+                                        }
+                                        var _midSx = (_sx1 + _sx2) / 2
+                                        if (_midSx > ml && _midSx < ml + pw) {
+                                            ctx.font = "bold 9px Consolas"
+                                            ctx.fillStyle = _sCol
+                                            ctx.textAlign = "center"; ctx.textBaseline = "bottom"
+                                            ctx.fillText(_seg.name, _midSx, mt + ph - 4)
+                                        }
+                                    }
+                                }
+
+                                // Data series
+                                for (var si = 0; si < series.length; si++) {
+                                    var s = series[si]
+                                    var yArr = s.y
+                                    var isStep = (s.chartType === "step")
+                                    ctx.strokeStyle = s.color
+                                    ctx.lineWidth = series.length > 8 ? 1.0 : 1.5
+                                    ctx.beginPath()
+                                    var started = false
+                                    var prevSy = 0
+                                    for (var j = 0; j < n && j < yArr.length; j++) {
+                                        var xv = xArr[j], yv = yArr[j]
+                                        if (xv !== xv || yv !== yv) { if (started) { ctx.stroke(); ctx.beginPath(); started = false }; continue }
+                                        if (xv < vxMin || xv > vxMax) continue
+                                        var sx = ml + ((xv - vxMin) / xRange) * pw
+                                        var sy = mt + ph - ((yv - vyMin) / yRange) * ph
+                                        if (!started) { ctx.moveTo(sx, sy); started = true }
+                                        else if (isStep) { ctx.lineTo(sx, prevSy); ctx.lineTo(sx, sy) }
+                                        else { ctx.lineTo(sx, sy) }
+                                        prevSy = sy
+                                    }
+                                    ctx.stroke()
+                                }
+                                ctx.restore()
+                            }
+                        }
+
+                        // Timeline badge (bottom-left)
+                        Rectangle {
+                            visible: genericTimeline.tlReady
+                            anchors.left: parent.left; anchors.bottom: parent.bottom
+                            anchors.leftMargin: 78; anchors.bottomMargin: 38
+                            width: _gtlBadgeCol.implicitWidth + 20
+                            height: _gtlBadgeCol.implicitHeight + 12
+                            radius: 6; color: Qt.rgba(0.02, 0.04, 0.10, 0.85)
+                            border.color: "#3b82f680"
+
+                            Column {
+                                id: _gtlBadgeCol; x: 8; y: 6; spacing: 3
+                                Row {
+                                    spacing: 6
+                                    Image {
+                                        source: iconSource("fa5s.layer-group", "#3b82f6", 10)
+                                        sourceSize: Qt.size(10, 10); smooth: true
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                    Text {
+                                        text: "Timeline (" + (panel.panelTimelineMode === "gaps" ? tr("timeline_gaps") : tr("timeline_consecutive")) + ")"
+                                        color: "#3b82f6"; font.pixelSize: 10; font.bold: true
+                                    }
+                                    Rectangle {
+                                        width: 14; height: 14; radius: 7
+                                        color: _gtlCloseMa.containsMouse ? "#ef4444" : "#ef444440"
+                                        Text { anchors.centerIn: parent; text: "\u00d7"; color: "#fff"; font.pixelSize: 10; font.bold: true }
+                                        MouseArea { id: _gtlCloseMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: genericTimeline.clearTimeline() }
+                                    }
+                                }
+                                Repeater {
+                                    model: genericTimeline.tlSegments.length
+                                    Row {
+                                        required property int index
+                                        spacing: 4
+                                        property var seg: genericTimeline.tlSegments[index] || {}
+                                        property var _segColors: ["#3b82f6", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6", "#06b6d4"]
+                                        Rectangle { width: 8; height: 8; radius: 2; color: _segColors[index % _segColors.length]; anchors.verticalCenter: parent.verticalCenter }
+                                        Text { text: seg.name || ""; color: colors.text || "#e2e8f0"; font.pixelSize: 9 }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Pan / zoom mouse area
+                        MouseArea {
+                            anchors.fill: parent
+                            visible: genericTimeline.tlReady
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            property bool panning: false
+                            property real plX: 0; property real plY: 0
+
+                            onPressed: function(mouse) {
+                                if (mouse.button === Qt.LeftButton) {
+                                    panning = true; plX = mouse.x; plY = mouse.y
+                                }
+                            }
+                            onReleased: { panning = false }
+                            onPositionChanged: function(mouse) {
+                                if (!panning) return
+                                var ml = gtlCanvas.mLeft, pw = gtlCanvas.plotW, ph = gtlCanvas.plotH
+                                var xRange = genericTimeline.vxMax - genericTimeline.vxMin
+                                var yRange = genericTimeline.vyMax - genericTimeline.vyMin
+                                var dx = -(mouse.x - plX) / pw * xRange
+                                var dy = (mouse.y - plY) / ph * yRange
+                                genericTimeline.vxMin += dx; genericTimeline.vxMax += dx
+                                genericTimeline.vyMin += dy; genericTimeline.vyMax += dy
+                                plX = mouse.x; plY = mouse.y
+                                gtlCanvas.requestPaint()
+                            }
+                            onWheel: function(wheel) {
+                                var factor = wheel.angleDelta.y > 0 ? 0.85 : 1.18
+                                var ml = gtlCanvas.mLeft, pw = gtlCanvas.plotW, ph = gtlCanvas.plotH
+                                var normX = (wheel.x - ml) / pw
+                                var normY = 1.0 - (wheel.y - gtlCanvas.mTop) / ph
+                                var xRange = genericTimeline.vxMax - genericTimeline.vxMin
+                                var yRange = genericTimeline.vyMax - genericTimeline.vyMin
+                                var cx = genericTimeline.vxMin + normX * xRange
+                                var cy = genericTimeline.vyMin + normY * yRange
+                                var newXr = xRange * factor, newYr = yRange * factor
+                                genericTimeline.vxMin = cx - normX * newXr
+                                genericTimeline.vxMax = cx + (1 - normX) * newXr
+                                genericTimeline.vyMin = cy - normY * newYr
+                                genericTimeline.vyMax = cy + (1 - normY) * newYr
+                                gtlCanvas.requestPaint()
+                            }
+                            onDoubleClicked: genericTimeline.resetView()
+                            onClicked: function(mouse) {
+                                if (mouse.button === Qt.RightButton) {
+                                    _gtlCtxMenu.popup()
+                                }
+                            }
+                        }
+
+                        Menu {
+                            id: _gtlCtxMenu; width: 200
+                            MenuItem {
+                                text: "Ver todo"
+                                onTriggered: genericTimeline.resetView()
+                            }
+                            MenuSeparator {}
+                            MenuItem {
+                                text: "Cerrar timeline"
+                                icon.source: iconSource("fa5s.times-circle", "#ef4444", 14)
+                                onTriggered: genericTimeline.clearTimeline()
+                            }
+                        }
                     }
                 }
 
@@ -5079,13 +5207,15 @@ ApplicationWindow {
                             property bool showCrosshair: true
                             property bool snapCrosshair: false  // false=free pointer, true=snap to graph
                             property bool showStatsOverlay: false
-                            property bool showAnomalies: false
-                            property var anomalyRanges: []
-                            property string chartMode: "line"  // "line", "histogram", or "scatter"
-                            property var histogramData: null    // {bins:[{lo,hi,count}], mean, std, total, name, unit}
-                            property var scatterData: null      // {x:[], y:[], r, slope, intercept, name_x, name_y, ...}
+                            property bool showCycles: false
+                            property var cyclesData: null       // {cycles:[{start_x, end_x, idx, duration, vmin, vmax, delta}], name, unit}
                             property int xAxisMode: 0   // 0=seconds offset, 1=timestamp
                             property real chartT0: 0    // base timestamp (total seconds)
+
+                            // ── Timeline mode ──
+                            property var timelineIds: []        // graph IDs in timeline order
+                            property string timelineMode: ""    // "" (off), "gaps", "consecutive"
+                            property var timelineSegments: []   // [{graphId, name, startX, endX}]
 
                             // Chart data (loaded once from Python)
                             property var chartX: []
@@ -5217,13 +5347,23 @@ ApplicationWindow {
 
                             function doPlot() {
                                 if (selectedCols.length === 0) { chartReady = false; return }
-                                var raw = graphManager.get1553ChartData(
-                                    panel.graphId, JSON.stringify(selectedCols), 4000)
+
+                                var raw
+                                if (timelineMode !== "" && timelineIds.length > 0) {
+                                    // Timeline mode: merge multiple graphs
+                                    raw = graphManager.get1553TimelineData(
+                                        JSON.stringify(timelineIds),
+                                        JSON.stringify(selectedCols), 4000, timelineMode)
+                                } else {
+                                    raw = graphManager.get1553ChartData(
+                                        panel.graphId, JSON.stringify(selectedCols), 4000)
+                                }
                                 if (raw === "{}") { chartReady = false; return }
                                 var d = JSON.parse(raw)
                                 chartX = d.x
                                 chartSeries = d.series
                                 chartT0 = d.t0 || 0
+                                timelineSegments = d.segments || []
                                 dxMin = d.xmin; dxMax = d.xmax
                                 dyMin = d.ymin; dyMax = d.ymax
                                 vxMin = d.xmin; vxMax = d.xmax
@@ -5239,71 +5379,47 @@ ApplicationWindow {
                                     })
                                 }
                                 chartCanvas.requestPaint()
-                                // Auto-detect anomalies if enabled
-                                if (showAnomalies) _runAnomalyDetection()
                             }
 
-                            function _runAnomalyDetection() {
+                            function addToTimeline(gid, mode) {
+                                // Add a graph to the timeline
+                                var arr = timelineIds.slice()
+                                if (arr.indexOf(gid) >= 0) return  // already in timeline
+                                if (arr.length === 0) arr.push(panel.graphId)  // add current graph first
+                                arr.push(gid)
+                                timelineIds = arr
+                                timelineMode = mode
+                                if (selectedCols.length > 0) doPlot()
+                            }
+
+                            function removeFromTimeline(gid) {
+                                var arr = timelineIds.slice()
+                                var idx = arr.indexOf(gid)
+                                if (idx >= 0) arr.splice(idx, 1)
+                                timelineIds = arr
+                                if (arr.length <= 1) {
+                                    timelineIds = []
+                                    timelineMode = ""
+                                    timelineSegments = []
+                                }
+                                if (selectedCols.length > 0) doPlot()
+                            }
+
+                            function clearTimeline() {
+                                timelineIds = []
+                                timelineMode = ""
+                                timelineSegments = []
+                                if (selectedCols.length > 0) doPlot()
+                            }
+
+                            function _loadCycles() {
                                 if (!graphManager || panel.graphId === "" || selectedCols.length === 0) {
-                                    anomalyRanges = []; return
+                                    cyclesData = null; return
                                 }
-                                var raw = graphManager.detect1553Anomalies(
-                                    panel.graphId, JSON.stringify(selectedCols), 3.0, 50)
+                                var raw = graphManager.detect1553Cycles(
+                                    panel.graphId, JSON.stringify(selectedCols))
                                 var d = JSON.parse(raw)
-                                anomalyRanges = d.ranges || []
-                                chartCanvas.requestPaint()
-                            }
-
-                            function _loadHistogram() {
-                                if (!graphManager || panel.graphId === "" || selectedCols.length === 0) {
-                                    histogramData = null; return
-                                }
-                                var raw = graphManager.get1553Histogram(
-                                    panel.graphId, JSON.stringify(selectedCols), 60)
-                                if (raw === "{}") { histogramData = null; return }
-                                var d = JSON.parse(raw)
-                                histogramData = d
-                                // Set viewport to histogram range
-                                var bins = d.bins
-                                var maxCount = 0
-                                for (var i = 0; i < bins.length; i++) {
-                                    if (bins[i].count > maxCount) maxCount = bins[i].count
-                                }
-                                vxMin = bins[0].lo
-                                vxMax = bins[bins.length - 1].hi
-                                vyMin = 0
-                                vyMax = maxCount * 1.1
-                                dxMin = vxMin; dxMax = vxMax
-                                dyMin = 0; dyMax = vyMax
-                                chartCanvas.requestPaint()
-                            }
-
-                            function _loadScatter() {
-                                if (!graphManager || panel.graphId === "" || selectedCols.length < 2) {
-                                    scatterData = null; return
-                                }
-                                var raw = graphManager.get1553Correlation(
-                                    panel.graphId,
-                                    JSON.stringify(selectedCols[0]),
-                                    JSON.stringify(selectedCols[1]))
-                                if (raw === "{}") { scatterData = null; return }
-                                var d = JSON.parse(raw)
-                                scatterData = d
-                                // Set viewport to data range
-                                var xArr = d.x, yArr = d.y
-                                var xMin = xArr[0], xMax = xArr[0], yMin2 = yArr[0], yMax2 = yArr[0]
-                                for (var i = 1; i < xArr.length; i++) {
-                                    if (xArr[i] < xMin) xMin = xArr[i]
-                                    if (xArr[i] > xMax) xMax = xArr[i]
-                                    if (yArr[i] < yMin2) yMin2 = yArr[i]
-                                    if (yArr[i] > yMax2) yMax2 = yArr[i]
-                                }
-                                var xPad = (xMax - xMin) * 0.05 || 1
-                                var yPad = (yMax2 - yMin2) * 0.05 || 1
-                                vxMin = xMin - xPad; vxMax = xMax + xPad
-                                vyMin = yMin2 - yPad; vyMax = yMax2 + yPad
-                                dxMin = vxMin; dxMax = vxMax
-                                dyMin = vyMin; dyMax = vyMax
+                                cyclesData = (d.cycles && d.cycles.length > 0) ? d : null
                                 chartCanvas.requestPaint()
                             }
 
@@ -5317,15 +5433,26 @@ ApplicationWindow {
                                 selectedCols = []
                                 rebuildModel()
                                 chartReady = false
+                                clearTimeline()
                             }
 
                             Timer { id: plotTimer; interval: 300; onTriggered: chartsView.doPlot() }
                             ListModel { id: chartLegendModel }
 
+                            // ── Timeline signal listener ──
+                            Connections {
+                                target: root
+                                function onTimelineAdd(gid, mode) {
+                                    if (panel.graphId === focusedGraphId && chartsView.visible) {
+                                        chartsView.addToTimeline(gid, mode)
+                                    }
+                                }
+                            }
+
                             // ── Canvas annotations ──
                             ListModel { id: chartThresholdsModel }  // {y, color, label}
                             ListModel { id: chartMarkersModel }     // {dataX, mcolor, label}
-                            ListModel { id: chartVAreasModel }      // {x1, x2, acolor}
+                
                             property int _cNextMarkerIdx: 0
                             readonly property var _cMarkerColors: ["#ef4444", "#f59e0b", "#10b981", "#3b82f6", "#ec4899", "#8b5cf6"]
 
@@ -5341,17 +5468,9 @@ ApplicationWindow {
                                 chartMarkersModel.append({dataX: midX, mcolor: c, label: ""})
                                 chartCanvas.requestPaint()
                             }
-                            function addCanvasVArea() {
-                                var range = vxMax - vxMin
-                                var c = _cMarkerColors[_cNextMarkerIdx % _cMarkerColors.length]
-                                _cNextMarkerIdx++
-                                chartVAreasModel.append({x1: vxMin + range * 0.3, x2: vxMin + range * 0.7, acolor: c})
-                                chartCanvas.requestPaint()
-                            }
                             function clearCanvasAnnotations() {
                                 chartThresholdsModel.clear()
                                 chartMarkersModel.clear()
-                                chartVAreasModel.clear()
                                 _cNextMarkerIdx = 0
                                 chartCanvas.requestPaint()
                             }
@@ -5587,8 +5706,7 @@ ApplicationWindow {
                                                     ctx.strokeStyle = gridColor
                                                     ctx.beginPath(); ctx.moveTo(px, mt); ctx.lineTo(px, mt + ph); ctx.stroke()
                                                 }
-                                                var xLabel = chartsView.chartMode === "histogram" ? _fmtAxis(xx) :
-                                                             (chartsView.xAxisMode === 1 ? _fmtTimestamp(xx) : (_fmtAxis(xx) + "s"))
+                                                var xLabel = chartsView.xAxisMode === 1 ? _fmtTimestamp(xx) : (_fmtAxis(xx) + "s")
                                                 ctx.fillText(xLabel, px, mt + ph + 4)
                                             }
 
@@ -5603,25 +5721,72 @@ ApplicationWindow {
                                             ctx.rect(ml, mt, pw, ph)
                                             ctx.clip()
 
-                                            // ── Anomaly highlight bands ──
-                                            if (chartsView.chartMode === "line") {
-
-                                            if (chartsView.showAnomalies && chartsView.anomalyRanges.length > 0) {
-                                                ctx.fillStyle = "rgba(239, 68, 68, 0.12)"
-                                                for (var ai = 0; ai < chartsView.anomalyRanges.length; ai++) {
-                                                    var ar = chartsView.anomalyRanges[ai]
-                                                    var alx = ml + ((ar.start_x - vxMin) / xRange) * pw
-                                                    var arx = ml + ((ar.end_x - vxMin) / xRange) * pw
-                                                    var aw = Math.max(arx - alx, 3)
-                                                    ctx.fillRect(alx, mt, aw, ph)
+                                            // ── Cycle highlight bands ──
+                                            if (chartsView.showCycles && chartsView.cyclesData) {
+                                                var cyc = chartsView.cyclesData.cycles
+                                                var cycColors = ["#3b82f6", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6", "#06b6d4"]
+                                                for (var ci = 0; ci < cyc.length; ci++) {
+                                                    var cc = cyc[ci]
+                                                    var cx1 = ml + ((cc.start_x - vxMin) / xRange) * pw
+                                                    var cx2 = ml + ((cc.end_x - vxMin) / xRange) * pw
+                                                    var cw = cx2 - cx1
+                                                    if (cx2 < ml || cx1 > ml + pw) continue
+                                                    var cCol = cycColors[ci % cycColors.length]
+                                                    // Band fill
+                                                    ctx.fillStyle = cCol + "15"
+                                                    ctx.fillRect(cx1, mt, cw, ph)
+                                                    // Border lines
+                                                    ctx.strokeStyle = cCol + "50"
+                                                    ctx.lineWidth = 1
+                                                    ctx.setLineDash([4, 3])
+                                                    ctx.beginPath(); ctx.moveTo(cx1, mt); ctx.lineTo(cx1, mt + ph); ctx.stroke()
+                                                    ctx.beginPath(); ctx.moveTo(cx2, mt); ctx.lineTo(cx2, mt + ph); ctx.stroke()
+                                                    ctx.setLineDash([])
+                                                    // Cycle label at top
+                                                    ctx.font = "bold 9px Consolas"
+                                                    ctx.fillStyle = cCol
+                                                    ctx.textAlign = "center"; ctx.textBaseline = "top"
+                                                    var midCx = (cx1 + cx2) / 2
+                                                    if (midCx > ml && midCx < ml + pw) {
+                                                        ctx.fillText("C" + cc.idx, midCx, mt + 3)
+                                                        // Duration below
+                                                        ctx.font = "8px Consolas"
+                                                        ctx.fillStyle = cCol + "c0"
+                                                        var durTxt = cc.duration < 60 ? cc.duration.toFixed(0) + "s" : (cc.duration / 60).toFixed(1) + "m"
+                                                        ctx.fillText(durTxt, midCx, mt + 14)
+                                                    }
                                                 }
-                                                // Top accent line
-                                                ctx.fillStyle = "rgba(239, 68, 68, 0.5)"
-                                                for (var ai2 = 0; ai2 < chartsView.anomalyRanges.length; ai2++) {
-                                                    var ar2 = chartsView.anomalyRanges[ai2]
-                                                    var alx2 = ml + ((ar2.start_x - vxMin) / xRange) * pw
-                                                    var arx2 = ml + ((ar2.end_x - vxMin) / xRange) * pw
-                                                    ctx.fillRect(alx2, mt, Math.max(arx2 - alx2, 3), 2)
+                                            }
+
+                                            // ── Timeline segment separators ──
+                                            if (chartsView.timelineMode !== "" && chartsView.timelineSegments.length > 1) {
+                                                var _segs = chartsView.timelineSegments
+                                                var _segColors = ["#3b82f6", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6", "#06b6d4"]
+                                                for (var _si = 0; _si < _segs.length; _si++) {
+                                                    var _seg = _segs[_si]
+                                                    var _sx1 = ml + ((_seg.startX - vxMin) / xRange) * pw
+                                                    var _sx2 = ml + ((_seg.endX - vxMin) / xRange) * pw
+                                                    var _sCol = _segColors[_si % _segColors.length]
+                                                    // Light background band
+                                                    ctx.fillStyle = _sCol + "0a"
+                                                    ctx.fillRect(_sx1, mt, _sx2 - _sx1, ph)
+                                                    // Start separator line (skip first segment)
+                                                    if (_si > 0) {
+                                                        ctx.strokeStyle = _sCol + "60"
+                                                        ctx.lineWidth = 1
+                                                        ctx.setLineDash([5, 4])
+                                                        ctx.beginPath(); ctx.moveTo(_sx1, mt); ctx.lineTo(_sx1, mt + ph); ctx.stroke()
+                                                        ctx.setLineDash([])
+                                                    }
+                                                    // Segment name label at bottom
+                                                    var _midSx = (_sx1 + _sx2) / 2
+                                                    if (_midSx > ml && _midSx < ml + pw) {
+                                                        ctx.font = "bold 9px Consolas"
+                                                        ctx.fillStyle = _sCol
+                                                        ctx.textAlign = "center"
+                                                        ctx.textBaseline = "bottom"
+                                                        ctx.fillText(_seg.name, _midSx, mt + ph - 4)
+                                                    }
                                                 }
                                             }
 
@@ -5636,6 +5801,11 @@ ApplicationWindow {
                                                 var prevSx = 0, prevSy = 0
                                                 for (var j = 0; j < n && j < yArr.length; j++) {
                                                     var xv = xArr[j], yv = yArr[j]
+                                                    // NaN check: break the line at segment boundaries
+                                                    if (xv !== xv || yv !== yv) {
+                                                        if (started) { ctx.stroke(); ctx.beginPath(); started = false }
+                                                        continue
+                                                    }
                                                     if (xv < vxMin || xv > vxMax) continue
                                                     var sx = ml + ((xv - vxMin) / xRange) * pw
                                                     var sy = mt + ph - ((yv - vyMin) / yRange) * ph
@@ -5650,21 +5820,6 @@ ApplicationWindow {
                                                     prevSx = sx; prevSy = sy
                                                 }
                                                 ctx.stroke()
-                                            }
-
-                                            // ── Vertical areas of interest ──
-                                            for (var va = 0; va < chartVAreasModel.count; va++) {
-                                                var area = chartVAreasModel.get(va)
-                                                var ax1 = ml + ((area.x1 - vxMin) / xRange) * pw
-                                                var ax2 = ml + ((area.x2 - vxMin) / xRange) * pw
-                                                ctx.fillStyle = (area.acolor || "#3b82f6") + "18"
-                                                ctx.fillRect(ax1, mt, ax2 - ax1, ph)
-                                                ctx.strokeStyle = (area.acolor || "#3b82f6") + "60"
-                                                ctx.lineWidth = 1
-                                                ctx.setLineDash([4, 3])
-                                                ctx.beginPath(); ctx.moveTo(ax1, mt); ctx.lineTo(ax1, mt + ph); ctx.stroke()
-                                                ctx.beginPath(); ctx.moveTo(ax2, mt); ctx.lineTo(ax2, mt + ph); ctx.stroke()
-                                                ctx.setLineDash([])
                                             }
 
                                             // ── Vertical markers ──
@@ -5714,113 +5869,6 @@ ApplicationWindow {
                                                 ctx.textBaseline = "bottom"
                                                 ctx.fillText(thrTxt, ml + pw - 6, ty - 3)
                                             }
-
-                                            } else if (chartsView.chartMode === "histogram") {
-                                            // ── Histogram bars ──
-                                            var hd = chartsView.histogramData
-                                            if (hd && hd.bins) {
-                                                var hBins = hd.bins
-                                                var hColor = (series.length > 0 ? series[0].color : "#3b82f6")
-                                                for (var bi = 0; bi < hBins.length; bi++) {
-                                                    var b = hBins[bi]
-                                                    var bx1 = ml + ((b.lo - vxMin) / xRange) * pw
-                                                    var bx2 = ml + ((b.hi - vxMin) / xRange) * pw
-                                                    var bh = (b.count / (vyMax || 1)) * ph
-                                                    var by = mt + ph - bh
-                                                    // Fill bar
-                                                    ctx.fillStyle = hColor + "60"
-                                                    ctx.fillRect(bx1 + 0.5, by, Math.max(bx2 - bx1 - 1, 1), bh)
-                                                    // Border
-                                                    ctx.strokeStyle = hColor
-                                                    ctx.lineWidth = 1
-                                                    ctx.strokeRect(bx1 + 0.5, by, Math.max(bx2 - bx1 - 1, 1), bh)
-                                                }
-                                                // Mean line
-                                                var meanX = ml + ((hd.mean - vxMin) / xRange) * pw
-                                                ctx.strokeStyle = "#ef4444"
-                                                ctx.lineWidth = 2
-                                                ctx.setLineDash([6, 3])
-                                                ctx.beginPath(); ctx.moveTo(meanX, mt); ctx.lineTo(meanX, mt + ph); ctx.stroke()
-                                                ctx.setLineDash([])
-                                                // Mean label
-                                                ctx.font = "bold 10px Consolas"
-                                                ctx.fillStyle = "#ef4444"
-                                                ctx.textAlign = "left"; ctx.textBaseline = "bottom"
-                                                ctx.fillText("μ=" + _fmtAxis(hd.mean), meanX + 5, mt + 15)
-                                                // ±1σ shading
-                                                if (hd.std > 0) {
-                                                    var s1L = ml + ((hd.mean - hd.std - vxMin) / xRange) * pw
-                                                    var s1R = ml + ((hd.mean + hd.std - vxMin) / xRange) * pw
-                                                    ctx.fillStyle = "#f59e0b18"
-                                                    ctx.fillRect(s1L, mt, s1R - s1L, ph)
-                                                    ctx.strokeStyle = "#f59e0b60"
-                                                    ctx.lineWidth = 1
-                                                    ctx.setLineDash([3, 3])
-                                                    ctx.beginPath(); ctx.moveTo(s1L, mt); ctx.lineTo(s1L, mt + ph); ctx.stroke()
-                                                    ctx.beginPath(); ctx.moveTo(s1R, mt); ctx.lineTo(s1R, mt + ph); ctx.stroke()
-                                                    ctx.setLineDash([])
-                                                    // σ labels
-                                                    ctx.font = "9px Consolas"
-                                                    ctx.fillStyle = "#f59e0b"
-                                                    ctx.textAlign = "center"; ctx.textBaseline = "top"
-                                                    ctx.fillText("-σ", s1L, mt + ph + 4)
-                                                    ctx.fillText("+σ", s1R, mt + ph + 4)
-                                                }
-                                                // Info badge
-                                                ctx.font = "10px Consolas"
-                                                ctx.fillStyle = (colors.textSecondary || "#94a3b8")
-                                                ctx.textAlign = "right"; ctx.textBaseline = "top"
-                                                var infoTxt = (hd.name || "") + "  N=" + hd.total + "  σ=" + _fmtAxis(hd.std) + (hd.unit ? " [" + hd.unit + "]" : "")
-                                                ctx.fillText(infoTxt, ml + pw - 6, mt + 6)
-                                            }
-                                            } else if (chartsView.chartMode === "scatter") {
-                                            // ── Scatter plot ──
-                                            var sd = chartsView.scatterData
-                                            if (sd && sd.x && sd.y) {
-                                                var sx2 = sd.x, sy2 = sd.y
-                                                var dotColor = (series.length > 0 ? series[0].color : "#3b82f6")
-                                                ctx.fillStyle = dotColor + "90"
-                                                var dotR = sd.x.length > 2000 ? 1.5 : (sd.x.length > 500 ? 2 : 3)
-                                                for (var di = 0; di < sx2.length; di++) {
-                                                    var dx2 = ml + ((sx2[di] - vxMin) / xRange) * pw
-                                                    var dy2 = mt + ph - ((sy2[di] - vyMin) / yRange) * ph
-                                                    ctx.beginPath()
-                                                    ctx.arc(dx2, dy2, dotR, 0, 2 * Math.PI)
-                                                    ctx.fill()
-                                                }
-                                                // Regression line
-                                                var regY1 = sd.slope * vxMin + sd.intercept
-                                                var regY2 = sd.slope * vxMax + sd.intercept
-                                                var ry1s = mt + ph - ((regY1 - vyMin) / yRange) * ph
-                                                var ry2s = mt + ph - ((regY2 - vyMin) / yRange) * ph
-                                                ctx.strokeStyle = "#ef4444"
-                                                ctx.lineWidth = 1.5
-                                                ctx.setLineDash([6, 4])
-                                                ctx.beginPath(); ctx.moveTo(ml, ry1s); ctx.lineTo(ml + pw, ry2s); ctx.stroke()
-                                                ctx.setLineDash([])
-                                                // Labels
-                                                ctx.font = "bold 10px Consolas"
-                                                ctx.fillStyle = "#ef4444"
-                                                ctx.textAlign = "right"; ctx.textBaseline = "top"
-                                                var r2 = sd.r * sd.r
-                                                ctx.fillText("r=" + sd.r.toFixed(4) + "  r²=" + r2.toFixed(4), ml + pw - 6, mt + 6)
-                                                ctx.font = "10px Consolas"
-                                                ctx.fillStyle = (colors.textSecondary || "#94a3b8")
-                                                ctx.fillText("y=" + _fmtAxis(sd.slope) + "x + " + _fmtAxis(sd.intercept) + "  N=" + sd.n, ml + pw - 6, mt + 20)
-                                                // Axis names
-                                                ctx.fillStyle = (colors.textSecondary || "#94a3b8") + "d0"
-                                                ctx.textAlign = "center"; ctx.textBaseline = "top"
-                                                var xName = (sd.name_x || "X") + (sd.unit_x ? " [" + sd.unit_x + "]" : "")
-                                                ctx.fillText(xName, ml + pw / 2, mt + ph + 18)
-                                                ctx.save()
-                                                ctx.translate(ml - 36, mt + ph / 2)
-                                                ctx.rotate(-Math.PI / 2)
-                                                ctx.textAlign = "center"; ctx.textBaseline = "middle"
-                                                var yName = (sd.name_y || "Y") + (sd.unit_y ? " [" + sd.unit_y + "]" : "")
-                                                ctx.fillText(yName, 0, 0)
-                                                ctx.restore()
-                                            }
-                                            } // end chartMode branches
 
                                             ctx.restore()
                                         }
@@ -6165,6 +6213,54 @@ ApplicationWindow {
                                     }
 
                                     // ── Stats overlay (top-left) ──
+
+                                    // ── Timeline indicator badge (top-left, below stats) ──
+                                    Rectangle {
+                                        visible: chartsView.timelineMode !== "" && chartsView.timelineSegments.length > 0
+                                        anchors.left: parent.left; anchors.bottom: parent.bottom
+                                        anchors.leftMargin: chartArea.mLeft + 8; anchors.bottomMargin: 28
+                                        width: _tlBadgeCol.implicitWidth + 20
+                                        height: _tlBadgeCol.implicitHeight + 12
+                                        radius: 6; color: Qt.rgba(0.02, 0.04, 0.10, 0.85)
+                                        border.color: "#3b82f680"
+
+                                        Column {
+                                            id: _tlBadgeCol; x: 8; y: 6; spacing: 3
+
+                                            Row {
+                                                spacing: 6
+                                                Image {
+                                                    source: iconSource("fa5s.layer-group", "#3b82f6", 10)
+                                                    sourceSize: Qt.size(10, 10); smooth: true
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                }
+                                                Text {
+                                                    text: "Timeline (" + (chartsView.timelineMode === "gaps" ? tr("timeline_gaps") : tr("timeline_consecutive")) + ")"
+                                                    color: "#3b82f6"; font.pixelSize: 10; font.bold: true
+                                                }
+                                                // Close button
+                                                Rectangle {
+                                                    width: 14; height: 14; radius: 7
+                                                    color: _tlCloseMa.containsMouse ? "#ef4444" : "#ef444440"
+                                                    Text { anchors.centerIn: parent; text: "\u00d7"; color: "#fff"; font.pixelSize: 10; font.bold: true }
+                                                    MouseArea { id: _tlCloseMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: chartsView.clearTimeline() }
+                                                }
+                                            }
+
+                                            Repeater {
+                                                model: chartsView.timelineSegments.length
+                                                Row {
+                                                    required property int index
+                                                    spacing: 4
+                                                    property var seg: chartsView.timelineSegments[index] || {}
+                                                    property var _segColors: ["#3b82f6", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6", "#06b6d4"]
+                                                    Rectangle { width: 8; height: 8; radius: 2; color: _segColors[index % _segColors.length]; anchors.verticalCenter: parent.verticalCenter }
+                                                    Text { text: seg.name || ""; color: colors.text || "#e2e8f0"; font.pixelSize: 9 }
+                                                }
+                                            }
+                                        }
+                                    }
+
                                     Rectangle {
                                         id: statsOverlay
                                         visible: chartsView.chartReady && chartsView.showStatsOverlay && chartsView.chartSeries.length > 0
@@ -6199,7 +6295,7 @@ ApplicationWindow {
                                         }
 
                                         Column {
-                                            id: statsCol; x: 8; y: 6; spacing: 4
+                                            id: chartStatsCol; x: 8; y: 6; spacing: 4
                                             Text {
                                                 text: "Estadísticas (vista)"
                                                 color: colors.accent || "#06b6d4"
@@ -6224,6 +6320,43 @@ ApplicationWindow {
                                                         color: "#94a3b8"; font.pixelSize: 9; font.family: "Consolas"
                                                     }
                                                 }
+                                            }
+                                        }
+                                    }
+
+                                    // ── Cycles info overlay (bottom-left) ──
+                                    Rectangle {
+                                        visible: chartsView.showCycles && chartsView.cyclesData !== null
+                                        x: chartArea.mLeft + 8
+                                        y: chartArea.mTop + chartArea.plotH - cyclesInfoCol.implicitHeight - 20
+                                        width: cyclesInfoCol.implicitWidth + 16
+                                        height: cyclesInfoCol.implicitHeight + 12
+                                        radius: 6; color: Qt.rgba(0.03, 0.04, 0.08, 0.85)
+                                        border.color: "#3b82f660"
+
+                                        Column {
+                                            id: cyclesInfoCol; x: 8; y: 6; spacing: 2
+                                            Text {
+                                                text: chartsView.cyclesData ? ("Ciclos detectados: " + chartsView.cyclesData.cycles.length) : ""
+                                                color: "#3b82f6"; font.pixelSize: 10; font.family: "Consolas"; font.bold: true
+                                            }
+                                            Repeater {
+                                                model: chartsView.cyclesData ? Math.min(chartsView.cyclesData.cycles.length, 10) : 0
+                                                Text {
+                                                    property var cc: chartsView.cyclesData.cycles[index]
+                                                    property var cycColors: ["#3b82f6", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6", "#06b6d4"]
+                                                    text: "C" + cc.idx + ": " +
+                                                          (cc.duration < 60 ? cc.duration.toFixed(0) + "s" : (cc.duration / 60).toFixed(1) + "m") +
+                                                          "  Δ" + cc.delta.toFixed(2) +
+                                                          "  [" + cc.vmin.toFixed(1) + " → " + cc.vmax.toFixed(1) + "]"
+                                                    color: cycColors[index % cycColors.length]
+                                                    font.pixelSize: 9; font.family: "Consolas"
+                                                }
+                                            }
+                                            Text {
+                                                visible: chartsView.cyclesData && chartsView.cyclesData.cycles.length > 10
+                                                text: "  ... +" + (chartsView.cyclesData ? chartsView.cyclesData.cycles.length - 10 : 0) + " más"
+                                                color: "#64748b"; font.pixelSize: 9; font.family: "Consolas"
                                             }
                                         }
                                     }
@@ -6284,44 +6417,13 @@ ApplicationWindow {
                                             onTriggered: chartsView.showStatsOverlay = !chartsView.showStatsOverlay
                                         }
                                         MenuItem {
-                                            text: chartsView.showAnomalies ? "Ocultar anomalías" : "Detectar anomalías"
-                                            icon.source: iconSource("fa5s.exclamation-triangle", "#ef4444", 14)
+                                            text: chartsView.showCycles ? "Ocultar ciclos" : "Ver ciclos"
+                                            icon.source: iconSource("fa5s.sync-alt", colors.text || "#e2e8f0", 14)
+                                            enabled: chartsView.chartReady
                                             onTriggered: {
-                                                chartsView.showAnomalies = !chartsView.showAnomalies
-                                                if (chartsView.showAnomalies) chartsView._runAnomalyDetection()
-                                                else { chartsView.anomalyRanges = []; chartCanvas.requestPaint() }
-                                            }
-                                        }
-                                        MenuItem {
-                                            text: chartsView.chartMode === "histogram" ? "Ver línea temporal" : "Ver distribución"
-                                            icon.source: iconSource("fa5s.chart-area", colors.text || "#e2e8f0", 14)
-                                            enabled: chartsView.chartReady && chartsView.chartMode !== "scatter"
-                                            onTriggered: {
-                                                if (chartsView.chartMode === "histogram") {
-                                                    chartsView.chartMode = "line"
-                                                    chartsView.histogramData = null
-                                                    chartsView.resetView()
-                                                    chartsView.doPlot()
-                                                } else {
-                                                    chartsView.chartMode = "histogram"
-                                                    chartsView._loadHistogram()
-                                                }
-                                            }
-                                        }
-                                        MenuItem {
-                                            text: chartsView.chartMode === "scatter" ? "Ver línea temporal" : "Correlación (scatter)"
-                                            icon.source: iconSource("fa5s.braille", colors.text || "#e2e8f0", 14)
-                                            enabled: chartsView.chartReady && chartsView.selectedCols.length >= 2 && chartsView.chartMode !== "histogram"
-                                            onTriggered: {
-                                                if (chartsView.chartMode === "scatter") {
-                                                    chartsView.chartMode = "line"
-                                                    chartsView.scatterData = null
-                                                    chartsView.resetView()
-                                                    chartsView.doPlot()
-                                                } else {
-                                                    chartsView.chartMode = "scatter"
-                                                    chartsView._loadScatter()
-                                                }
+                                                chartsView.showCycles = !chartsView.showCycles
+                                                if (chartsView.showCycles) chartsView._loadCycles()
+                                                else { chartsView.cyclesData = null; chartCanvas.requestPaint() }
                                             }
                                         }
 
@@ -6385,15 +6487,18 @@ ApplicationWindow {
                                             onTriggered: chartsView.addCanvasMarker()
                                         }
                                         MenuItem {
-                                            text: tr("canvas_add_v_area")
-                                            icon.source: iconSource("fa5s.columns", colors.text || "#e2e8f0", 14)
-                                            onTriggered: chartsView.addCanvasVArea()
-                                        }
-                                        MenuItem {
                                             text: tr("canvas_clear_annotations")
                                             icon.source: iconSource("fa5s.eraser", colors.text || "#e2e8f0", 14)
-                                            enabled: chartThresholdsModel.count > 0 || chartMarkersModel.count > 0 || chartVAreasModel.count > 0
+                                            enabled: chartThresholdsModel.count > 0 || chartMarkersModel.count > 0
                                             onTriggered: chartsView.clearCanvasAnnotations()
+                                        }
+
+                                        MenuSeparator { visible: chartsView.timelineMode !== "" }
+                                        MenuItem {
+                                            visible: chartsView.timelineMode !== ""
+                                            text: "Cerrar timeline"
+                                            icon.source: iconSource("fa5s.times-circle", "#ef4444", 14)
+                                            onTriggered: chartsView.clearTimeline()
                                         }
 
                                         property var _grabResult: null

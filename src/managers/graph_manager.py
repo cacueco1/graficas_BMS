@@ -513,6 +513,7 @@ class GraphManager(QObject):
                     "x": series_x[columns[0]],
                     "y": series_y[columns[0]],
                     "series": all_series,
+                    "t0": t0 or 0,
                     "error": ""
                 }
 
@@ -534,10 +535,11 @@ class GraphManager(QObject):
                 "x": common_x,
                 "y": merged_series[0]["y"] if merged_series else [],
                 "series": merged_series,
+                "t0": t0 or 0,
                 "error": ""
             }
         except Exception as e:
-            return {"x": [], "y": [], "series": [], "error": str(e)}
+            return {"x": [], "y": [], "series": [], "t0": 0, "error": str(e)}
 
     # ── 1553 ICD Definitions (TDE BMS ICDs) ──
 
@@ -1296,10 +1298,11 @@ class GraphManager(QObject):
                 "x": x_data,
                 "y": series_data[0] if series_data else [],
                 "series": series,
+                "t0": t0 or 0,
                 "error": ""
             }
         except Exception as e:
-            return {"x": [], "y": [], "series": [], "error": str(e)}
+            return {"x": [], "y": [], "series": [], "t0": 0, "error": str(e)}
 
     def _load_1553_raw_data(self, filepath, columns, col_defs):
         """Parse a 1553 RAW hex file for time-series plotting.
@@ -1429,10 +1432,11 @@ class GraphManager(QObject):
                 "x": x_data,
                 "y": series_data[0] if series_data else [],
                 "series": series,
+                "t0": t0 or 0,
                 "error": ""
             }
         except Exception as e:
-            return {"x": [], "y": [], "series": [], "error": str(e)}
+            return {"x": [], "y": [], "series": [], "t0": 0, "error": str(e)}
 
     def _iter_raw_file_records(self, filepath):
         """Yield (time_s, cw, words_int) tuples from a RAW hex file."""
@@ -3074,10 +3078,11 @@ class GraphManager(QObject):
                 "x": x_data,
                 "y": series_data[0] if series_data else [],
                 "series": series,
+                "t0": t0 or 0,
                 "error": ""
             }
         except Exception as e:
-            return {"x": [], "y": [], "series": [], "error": str(e)}
+            return {"x": [], "y": [], "series": [], "t0": 0, "error": str(e)}
 
     @Slot(str, result="QVariantList")
     def getLogColumns(self, filepath: str):
@@ -3294,8 +3299,11 @@ class GraphManager(QObject):
 
     @Slot(str, str, float, int, result=str)
     def detect1553Anomalies(self, graph_id: str, columns_json: str,
-                            sigma: float = 3.0, window: int = 50) -> str:
-        """Detect anomalous ranges in 1553 data using rolling z-score.
+                            sigma: float = 5.0, window: int = 200) -> str:
+        """Detect anomalous ranges in 1553 data using global statistics.
+        Only flags values that deviate significantly from the overall series
+        behavior. Uses global mean/std instead of rolling window to avoid
+        flagging normal transitions (charge/discharge cycles).
         Returns JSON: {ranges: [{start_x, end_x, series_name}]}"""
         meta = self._meta.get(graph_id, {})
         log_file = meta.get("log_file", "")
@@ -3313,45 +3321,61 @@ class GraphManager(QObject):
             return json.dumps({"ranges": []})
 
         all_ranges = []
+        # Only process first series to avoid duplicate ranges from correlated
+        # battery modules (all 24 modules show the same transitions)
+        processed = 0
         for s in raw_series:
+            if processed >= 1:
+                break
             sy = s.get("y", [])
             ft = s.get("_field_type", "numeric")
-            if ft in ("enum", "flag") or len(sy) < window * 2:
+            if ft in ("enum", "flag") or len(sy) < window:
                 continue
+            processed += 1
             name = s.get("name", "")
             n = min(len(x), len(sy))
-            # Rolling mean & std via cumulative sums
-            cum = [0.0] * (n + 1)
-            cum2 = [0.0] * (n + 1)
-            for i in range(n):
-                v = sy[i] if sy[i] == sy[i] else 0.0
-                cum[i + 1] = cum[i] + v
-                cum2[i + 1] = cum2[i] + v * v
-            half = window // 2
+            # Compute global mean & std (robust: use median approach via sorting)
+            valid = [(i, sy[i]) for i in range(n) if sy[i] == sy[i]]
+            if len(valid) < window:
+                continue
+            vals = [v for _, v in valid]
+            vals_sorted = sorted(vals)
+            q1 = vals_sorted[len(vals_sorted) // 4]
+            q3 = vals_sorted[3 * len(vals_sorted) // 4]
+            iqr = q3 - q1
+            if iqr == 0:
+                continue
+            median = vals_sorted[len(vals_sorted) // 2]
+            # Use IQR-based outlier detection (more robust than z-score)
+            # Only flag extreme outliers: beyond Q1 - sigma*IQR or Q3 + sigma*IQR
+            lower = q1 - sigma * iqr
+            upper = q3 + sigma * iqr
+            # Scan for anomalous ranges
             in_anomaly = False
             start_x = 0.0
+            start_i = 0
+            min_duration_pts = max(5, n // 500)  # minimum points to count
             for i in range(n):
-                lo = max(0, i - half)
-                hi = min(n, i + half + 1)
-                cnt = hi - lo
-                mean = (cum[hi] - cum[lo]) / cnt
-                var = (cum2[hi] - cum2[lo]) / cnt - mean * mean
-                std = var ** 0.5 if var > 0 else 1e-12
-                v = sy[i] if sy[i] == sy[i] else mean
-                z = abs(v - mean) / std
-                if z > sigma:
+                v = sy[i]
+                if v != v:
+                    continue
+                is_anom = v < lower or v > upper
+                if is_anom:
                     if not in_anomaly:
                         start_x = x[i]
+                        start_i = i
                         in_anomaly = True
                 else:
                     if in_anomaly:
-                        all_ranges.append({
-                            "start_x": start_x,
-                            "end_x": x[max(0, i - 1)],
-                            "series_name": name
-                        })
+                        # Only keep if the anomalous run is long enough
+                        if (i - start_i) >= min_duration_pts:
+                            all_ranges.append({
+                                "start_x": start_x,
+                                "end_x": x[max(0, i - 1)],
+                                "series_name": name
+                            })
                         in_anomaly = False
-            if in_anomaly:
+            if in_anomaly and (n - start_i) >= min_duration_pts:
                 all_ranges.append({
                     "start_x": start_x,
                     "end_x": x[n - 1],
@@ -3359,22 +3383,26 @@ class GraphManager(QObject):
                 })
         return json.dumps({"ranges": all_ranges})
 
-    @Slot(str, str, int, result=str)
-    def get1553Histogram(self, graph_id: str, columns_json: str,
-                         bins: int = 50) -> str:
-        """Compute histogram for first continuous series.
-        Returns JSON: {bins: [{lo, hi, count}], mean, std, total, name, unit}"""
+    @Slot(str, str, result=str)
+    def detect1553Cycles(self, graph_id: str, columns_json: str) -> str:
+        """Detect charge/discharge cycles in battery or continuous data.
+        Uses smoothed trend-direction changes to find valleys (cycle boundaries).
+        Returns JSON: {cycles: [{start_x, end_x, idx, duration, vmin, vmax, delta}],
+                       name, unit}"""
         meta = self._meta.get(graph_id, {})
         log_file = meta.get("log_file", "")
         if not log_file:
-            return "{}"
+            return json.dumps({"cycles": []})
         cols = json.loads(columns_json)
         if not cols:
-            return "{}"
+            return json.dumps({"cycles": []})
         cache_key = (log_file, tuple(cols))
         _cdc = getattr(self, "_chart_data_cache", {})
         data = _cdc.get(cache_key) or self._load_1553_data(log_file, cols)
+        x = data.get("x", [])
         raw_series = data.get("series", [])
+        if not x or not raw_series:
+            return json.dumps({"cycles": []})
         # Pick first continuous series
         series = None
         for s in raw_series:
@@ -3384,40 +3412,105 @@ class GraphManager(QObject):
         if series is None and raw_series:
             series = raw_series[0]
         if series is None:
-            return "{}"
+            return json.dumps({"cycles": []})
         sy = series.get("y", [])
-        # Filter valid values
-        vals = [v for v in sy if v == v]  # skip NaN
-        if not vals:
-            return "{}"
-        vmin = min(vals)
-        vmax = max(vals)
-        if vmin == vmax:
-            vmax = vmin + 1
-        n = len(vals)
-        mean = sum(vals) / n
-        var = sum((v - mean) ** 2 for v in vals) / n
-        std = var ** 0.5
-        # Build histogram
-        bin_w = (vmax - vmin) / bins
-        counts = [0] * bins
-        for v in vals:
-            idx = int((v - vmin) / bin_w)
-            if idx >= bins:
-                idx = bins - 1
-            counts[idx] += 1
-        hist_bins = []
-        for i in range(bins):
-            hist_bins.append({
-                "lo": round(vmin + i * bin_w, 6),
-                "hi": round(vmin + (i + 1) * bin_w, 6),
-                "count": counts[i]
+        n = min(len(x), len(sy))
+        if n < 20:
+            return json.dumps({"cycles": []})
+
+        # Heavy smoothing to eliminate noise
+        win = max(3, n // 100)
+        cum = [0.0] * (n + 1)
+        for i in range(n):
+            v = sy[i] if sy[i] == sy[i] else 0.0
+            cum[i + 1] = cum[i] + v
+        smooth = [0.0] * n
+        for i in range(n):
+            lo = max(0, i - win)
+            hi = min(n, i + win + 1)
+            smooth[i] = (cum[hi] - cum[lo]) / (hi - lo)
+
+        data_range = max(smooth) - min(smooth)
+        if data_range == 0:
+            return json.dumps({"cycles": []})
+
+        # Compute trend direction using a coarser derivative
+        # Compare smoothed value with value `step` samples back
+        step = max(3, n // 200)
+        trend = [0] * n  # +1=rising, -1=falling, 0=flat
+        noise_band = data_range * 0.02  # 2% dead-band
+        for i in range(step, n):
+            diff = smooth[i] - smooth[i - step]
+            if diff > noise_band:
+                trend[i] = 1
+            elif diff < -noise_band:
+                trend[i] = -1
+
+        # Find valleys: where trend goes from falling (-1) to rising (+1)
+        # Also find peaks: where trend goes from rising (+1) to falling (-1)
+        valleys = []
+        min_cycle_pts = max(20, n // 50)  # minimum points in a cycle
+
+        last_trend = 0
+        for i in range(n):
+            if trend[i] == 0:
+                continue
+            if last_trend == -1 and trend[i] == 1:
+                # Transition from falling to rising = valley
+                # Find the actual minimum in the transition zone
+                zone_start = max(0, i - step * 3)
+                zone_end = min(n, i + step)
+                min_val = smooth[zone_start]
+                min_idx = zone_start
+                for j in range(zone_start, zone_end):
+                    if smooth[j] < min_val:
+                        min_val = smooth[j]
+                        min_idx = j
+                # Deduplicate: skip if too close to last valley
+                if not valleys or (min_idx - valleys[-1]) > min_cycle_pts:
+                    valleys.append(min_idx)
+                elif smooth[min_idx] < smooth[valleys[-1]]:
+                    valleys[-1] = min_idx
+            last_trend = trend[i]
+
+        # Build cycles from valley to valley
+        # Add boundaries at start/end if needed
+        if valleys:
+            if valleys[0] > min_cycle_pts:
+                valleys = [0] + valleys
+            if n - 1 - valleys[-1] > min_cycle_pts:
+                valleys.append(n - 1)
+        elif n > min_cycle_pts:
+            # No valleys found = single monotonic segment, not a cycle
+            return json.dumps({"cycles": [], "name": series.get("name", ""),
+                               "unit": series.get("unit", "")})
+
+        cycles = []
+        for ci in range(len(valleys) - 1):
+            i0 = valleys[ci]
+            i1 = valleys[ci + 1]
+            seg = sy[i0:i1 + 1]
+            valid = [v for v in seg if v == v]
+            if not valid:
+                continue
+            vmin_val = min(valid)
+            vmax_val = max(valid)
+            delta = vmax_val - vmin_val
+            # Skip trivial cycles (less than 5% of total range)
+            if delta < data_range * 0.05:
+                continue
+            cycles.append({
+                "start_x": round(x[i0], 6),
+                "end_x": round(x[i1], 6),
+                "idx": len(cycles) + 1,
+                "duration": round(x[i1] - x[i0], 2),
+                "vmin": round(vmin_val, 4),
+                "vmax": round(vmax_val, 4),
+                "delta": round(delta, 4),
             })
+
         return json.dumps({
-            "bins": hist_bins,
-            "mean": round(mean, 6),
-            "std": round(std, 6),
-            "total": n,
+            "cycles": cycles,
             "name": series.get("name", ""),
             "unit": series.get("unit", ""),
         })
@@ -3595,6 +3688,186 @@ class GraphManager(QObject):
             "xmin": xmin, "xmax": xmax,
             "ymin": ymin, "ymax": ymax,
             "t0": t0_abs,
+        })
+
+    @Slot(str, str, int, str, result=str)
+    def get1553TimelineData(self, graph_ids_json: str, columns_json: str,
+                            max_points: int, mode: str):
+        """Merge multiple graphs onto a shared timeline (any format).
+        mode: 'gaps' (real timestamps with gaps) or 'consecutive' (no gaps).
+        Returns JSON: {x, series, xmin, xmax, ymin, ymax, t0, segments}."""
+        graph_ids = json.loads(graph_ids_json)
+        cols = json.loads(columns_json)
+        if not graph_ids or not cols:
+            return "{}"
+
+        # Load each graph's data (dispatching by format)
+        segments = []
+        for gid in graph_ids:
+            meta = self._meta.get(gid, {})
+            log_file = meta.get("log_file", "")
+            if not log_file:
+                continue
+            fmt = meta.get("format", "")
+            if fmt == "1553":
+                data = self._load_1553_data(log_file, cols)
+            elif fmt == "com":
+                data = self._load_com_data(log_file, cols)
+            else:
+                data = self._load_multicol_data(log_file, cols)
+            x = data.get("x", [])
+            raw_series = data.get("series", [])
+            seg_t0 = data.get("t0", 0)
+            if not x or not raw_series:
+                continue
+            segments.append({
+                "gid": gid,
+                "name": meta.get("name", gid),
+                "t0": seg_t0,
+                "x": x,
+                "series": raw_series,
+                "duration": x[-1] - x[0] if len(x) > 1 else 0,
+            })
+
+        if not segments:
+            return "{}"
+
+        # Sort by absolute time
+        segments.sort(key=lambda s: s["t0"])
+
+        num_series = len(segments[0]["series"])
+        combined_x = []
+        combined_series = [[] for _ in range(num_series)]
+        segment_info = []
+        nan = float("nan")
+
+        if mode == "gaps":
+            global_t0 = segments[0]["t0"]
+            for i, seg in enumerate(segments):
+                if i > 0:
+                    # NaN separator between segments
+                    combined_x.append(nan)
+                    for si in range(num_series):
+                        combined_series[si].append(nan)
+                offset = seg["t0"] - global_t0
+                start_x = offset + seg["x"][0] if seg["x"] else offset
+                for xi in seg["x"]:
+                    combined_x.append(offset + xi)
+                for si in range(num_series):
+                    if si < len(seg["series"]):
+                        combined_series[si].extend(seg["series"][si]["y"])
+                    else:
+                        combined_series[si].extend([nan] * len(seg["x"]))
+                end_x = offset + seg["x"][-1] if seg["x"] else offset
+                segment_info.append({
+                    "graphId": seg["gid"],
+                    "name": seg["name"],
+                    "startX": start_x,
+                    "endX": end_x,
+                })
+        else:
+            # Consecutive mode: no gaps
+            cursor = 0.0
+            gap = 0.5  # small visual gap between segments
+            for i, seg in enumerate(segments):
+                if i > 0:
+                    combined_x.append(nan)
+                    for si in range(num_series):
+                        combined_series[si].append(nan)
+                start_x = cursor
+                x0 = seg["x"][0] if seg["x"] else 0
+                for xi in seg["x"]:
+                    combined_x.append(cursor + (xi - x0))
+                for si in range(num_series):
+                    if si < len(seg["series"]):
+                        combined_series[si].extend(seg["series"][si]["y"])
+                    else:
+                        combined_series[si].extend([nan] * len(seg["x"]))
+                end_x = cursor + seg["duration"]
+                segment_info.append({
+                    "graphId": seg["gid"],
+                    "name": seg["name"],
+                    "startX": start_x,
+                    "endX": end_x,
+                })
+                cursor = end_x + gap
+
+        # Compute bounds (ignoring NaN)
+        valid_x = [v for v in combined_x if v == v]
+        if not valid_x:
+            return "{}"
+        xmin = valid_x[0]
+        xmax = valid_x[-1]
+        ymin = float("inf")
+        ymax = float("-inf")
+
+        # Downsample if needed
+        n = len(combined_x)
+        if n > max_points:
+            # Build index list preserving NaN separators
+            nan_indices = set()
+            data_indices = []
+            for idx_i in range(n):
+                if combined_x[idx_i] != combined_x[idx_i]:
+                    nan_indices.add(idx_i)
+                else:
+                    data_indices.append(idx_i)
+            # Subsample data indices
+            data_n = len(data_indices)
+            target = max_points - len(nan_indices)
+            if target < 2:
+                target = 2
+            if data_n > target:
+                step = data_n / target
+                sampled = [data_indices[int(i * step)] for i in range(target)]
+                if sampled[-1] != data_indices[-1]:
+                    sampled.append(data_indices[-1])
+            else:
+                sampled = data_indices
+            # Combine NaN indices and sampled data indices, sorted
+            keep = sorted(set(sampled) | nan_indices)
+            dx = [combined_x[i] for i in keep]
+            dy_lists = [[combined_series[si][i] for i in keep]
+                        for si in range(num_series)]
+        else:
+            dx = combined_x
+            dy_lists = [combined_series[si] for si in range(num_series)]
+
+        series_out = []
+        for si in range(num_series):
+            dy = dy_lists[si]
+            s_def = segments[0]["series"][si] if si < len(segments[0]["series"]) else {}
+            for v in dy:
+                if v == v:
+                    if v < ymin:
+                        ymin = v
+                    if v > ymax:
+                        ymax = v
+            color = self._CHART_COLORS[si % len(self._CHART_COLORS)]
+            ft = s_def.get("_field_type", "numeric")
+            series_out.append({
+                "y": dy,
+                "name": s_def.get("name", ""),
+                "unit": s_def.get("unit", ""),
+                "color": color,
+                "chartType": "step" if ft in ("enum", "flag") else "line",
+            })
+
+        if ymin == float("inf"):
+            ymin, ymax = 0, 1
+        yr = ymax - ymin
+        if yr == 0:
+            yr = 1
+        ymin -= yr * 0.02
+        ymax += yr * 0.02
+
+        return json.dumps({
+            "x": dx,
+            "series": series_out,
+            "xmin": xmin, "xmax": xmax,
+            "ymin": ymin, "ymax": ymax,
+            "t0": segments[0]["t0"],
+            "segments": segment_info,
         })
 
     @Slot(str, str, str, result=str)
