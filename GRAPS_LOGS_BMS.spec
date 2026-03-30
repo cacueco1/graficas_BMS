@@ -31,6 +31,8 @@ datas = [
     (os.path.join(PROJECT, "src", "i18n"), os.path.join("src", "i18n")),
     (os.path.join(PROJECT, "src", "graph_widget_provider.py"), "src"),
     (os.path.join(PROJECT, "src", "icon_provider.py"), "src"),
+    # Notes folder with current .md files
+    (os.path.join(PROJECT, "notes"), "notes"),
 ]
 
 # Add qtawesome font files
