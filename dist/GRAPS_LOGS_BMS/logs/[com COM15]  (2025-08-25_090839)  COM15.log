@@ -1,0 +1,1205 @@
+=~=~=~=~=~=~=~=~=~=~=~= MobaXterm log 2025.08.25 09:08:39 =~=~=~=~=~=~=~=~=~=~=~=
+
+[2025-08-25 09:08:39]  INFO 1553: Initializing devices ...
+[2025-08-25 09:08:39]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:08:39]  INFO MATH: Initializing devices ...
+[2025-08-25 09:08:39]  INFO MATH: Starting devices ...
+[2025-08-25 09:08:39]  INFO MATH: Devices running
+[2025-08-25 09:08:39]  INFO MATH: State INITIALIZED
+[2025-08-25 09:08:40]  INFO 1553: Initialized devices. Checking HOLT ready ...
+[2025-08-25 09:08:40]  INFO 1553: Configuring HOLT ...
+[2025-08-25 09:08:40]  INFO 1553: RT Odd Parity  1
+[2025-08-25 09:08:40]  INFO 1553: RT Address  3
+[2025-08-25 09:08:40]  INFO 1553: Starting devices ...
+[2025-08-25 09:08:40]  INFO 1553: Devices running
+[2025-08-25 09:08:40]  INFO 1553: State INITIALIZED
+[2025-08-25 09:08:42]  INFO MONITORING: Devices initialized correctly
+[2025-08-25 09:08:42]  INFO MONITORING: Starting devices ...
+[2025-08-25 09:08:42]  INFO MONITORING: Devices running
+[2025-08-25 09:08:42]  INFO MONITORING: State INITIALIZED
+[2025-08-25 09:08:45]  INFO MONITORING: Restoring General data ...
+[2025-08-25 09:08:45]  INFO MONITORING: Inhibit Cells; 0
+[2025-08-25 09:08:45]  INFO MONITORING: Restoring Battery ...
+[2025-08-25 09:08:45]  SOC (%) ;  51.200;SOH C (%) ;  88.800;SOH R (%) ;  54.000
+[2025-08-25 09:08:45]  INFO MONITORING: Restoring Cells ...
+[2025-08-25 09:08:45]  Cell ID ; 1;SOC (%) ;  50.400;SOH C (%) ;  93.199;SOH R (%) ;  64.000
+[2025-08-25 09:08:45]  Cell ID ; 2;SOC (%) ;  50.400;SOH C (%) ;  86.400;SOH R (%) ;  58.000
+[2025-08-25 09:08:45]  Cell ID ; 3;SOC (%) ;  50.400;SOH C (%) ;  86.400;SOH R (%) ;  65.200
+[2025-08-25 09:08:45]  Cell ID ; 4;SOC (%) ;  50.800;SOH C (%) ;  84.799;SOH R (%) ;  62.800
+[2025-08-25 09:08:45]  Cell ID ; 5;SOC (%) ;  51.599;SOH C (%) ;  87.199;SOH R (%) ;  54.400
+[2025-08-25 09:08:45]  Cell ID ; 6;SOC (%) ;  52.000;SOH C (%) ;  86.400;SOH R (%) ;  55.199
+[2025-08-25 09:08:45]  Cell ID ; 7;SOC (%) ;  52.000;SOH C (%) ;  86.400;SOH R (%) ;  54.400
+[2025-08-25 09:08:45]  Cell ID ; 8;SOC (%) ;  52.399;SOH C (%) ;  92.799;SOH R (%) ;  65.200
+[2025-08-25 09:08:45]  Cell ID ; 9;SOC (%) ;  50.400;SOH C (%) ;  85.599;SOH R (%) ;  57.599
+[2025-08-25 09:08:45]  Cell ID ; 10;SOC (%) ;  50.000;SOH C (%) ;  84.400;SOH R (%) ;  51.200
+[2025-08-25 09:08:45]  Cell ID ; 11;SOC (%) ;  50.400;SOH C (%) ;  97.199;SOH R (%) ;  56.800
+[2025-08-25 09:08:45]  Cell ID ; 12;SOC (%) ;  51.200;SOH C (%) ;  86.000;SOH R (%) ;  56.000
+[2025-08-25 09:08:45]  Cell ID ; 13;SOC (%) ;  51.200;SOH C (%) ;  92.400;SOH R (%) ;  38.800
+[2025-08-25 09:08:45]  Cell ID ; 14;SOC (%) ;  52.000;SOH C (%) ;  92.799;SOH R (%) ;  53.600
+[2025-08-25 09:08:45]  Cell ID ; 15;SOC (%) ;  51.599;SOH C (%) ;  93.199;SOH R (%) ;  41.600
+[2025-08-25 09:08:45]  Cell ID ; 16;SOC (%) ;  52.399;SOH C (%) ;  93.199;SOH R (%) ;  57.200
+[2025-08-25 09:08:45]  Cell ID ; 17;SOC (%) ;  50.400;SOH C (%) ;  86.799;SOH R (%) ;  51.599
+[2025-08-25 09:08:45]  Cell ID ; 18;SOC (%) ;  50.400;SOH C (%) ;  86.799;SOH R (%) ;  46.000
+[2025-08-25 09:08:45]  Cell ID ; 19;SOC (%) ;  50.800;SOH C (%) ;  86.000;SOH R (%) ;  57.599
+[2025-08-25 09:08:45]  Cell ID ; 20;SOC (%) ;  51.200;SOH C (%) ;  93.199;SOH R (%) ;  51.200
+[2025-08-25 09:08:45]  Cell ID ; 21;SOC (%) ;  51.599;SOH C (%) ;  85.599;SOH R (%) ;  49.200
+[2025-08-25 09:08:45]  Cell ID ; 22;SOC (%) ;  51.599;SOH C (%) ;  86.400;SOH R (%) ;  40.400
+[2025-08-25 09:08:45]  Cell ID ; 23;SOC (%) ;  52.000;SOH C (%) ;  84.400;SOH R (%) ;  47.200
+[2025-08-25 09:08:45]  Cell ID ; 24;SOC (%) ;  52.000;SOH C (%) ;  95.200;SOH R (%) ;  59.600
+[2025-08-25 09:08:45]  INFO MONITORING: Restoring Q ...
+[2025-08-25 09:08:45]  Cell ID; 1 ;Q ;  61464.000
+[2025-08-25 09:08:45]  Cell ID; 2 ;Q ;  61192.000
+[2025-08-25 09:08:45]  Cell ID; 3 ;Q ;  61197.000
+[2025-08-25 09:08:45]  Cell ID; 4 ;Q ;  61206.000
+[2025-08-25 09:08:45]  Cell ID; 5 ;Q ;  61203.000
+[2025-08-25 09:08:45]  Cell ID; 6 ;Q ;  61196.000
+[2025-08-25 09:08:45]  Cell ID; 7 ;Q ;  61195.000
+[2025-08-25 09:08:45]  Cell ID; 8 ;Q ;  61464.000
+[2025-08-25 09:08:45]  Cell ID; 9 ;Q ;  61185.000
+[2025-08-25 09:08:45]  Cell ID; 10 ;Q ;  61192.000
+[2025-08-25 09:08:45]  Cell ID; 11 ;Q ;  61468.000
+[2025-08-25 09:08:45]  Cell ID; 12 ;Q ;  61194.000
+[2025-08-25 09:08:45]  Cell ID; 13 ;Q ;  61462.000
+[2025-08-25 09:08:45]  Cell ID; 14 ;Q ;  61469.000
+[2025-08-25 09:08:45]  Cell ID; 15 ;Q ;  61460.000
+[2025-08-25 09:08:45]  Cell ID; 16 ;Q ;  61472.000
+[2025-08-25 09:08:45]  Cell ID; 17 ;Q ;  61185.000
+[2025-08-25 09:08:45]  Cell ID; 18 ;Q ;  61192.000
+[2025-08-25 09:08:45]  Cell ID; 19 ;Q ;  61197.000
+[2025-08-25 09:08:45]  Cell ID; 20 ;Q ;  61472.000
+[2025-08-25 09:08:45]  Cell ID; 21 ;Q ;  61198.000
+[2025-08-25 09:08:45]  Cell ID; 22 ;Q ;  61206.000
+[2025-08-25 09:08:45]  Cell ID; 23 ;Q ;  61192.000
+[2025-08-25 09:08:45]  Cell ID; 24 ;Q ;  61468.000
+[2025-08-25 09:08:45]  INFO MONITORING: Restoring Cell Parameters ...
+[2025-08-25 09:08:45]  Cell ID; 1;R0 (mOhm) ;  63.180;R (mOhm) ;  36.880;C (mF) ;  350.000
+[2025-08-25 09:08:45]  Cell ID; 2;R0 (mOhm) ;  65.099;R (mOhm) ;  35.790;C (mF) ;  366.666
+[2025-08-25 09:08:45]  Cell ID; 3;R0 (mOhm) ;  63.249;R (mOhm) ;  34.520;C (mF) ;  366.666
+[2025-08-25 09:08:45]  Cell ID; 4;R0 (mOhm) ;  65.029;R (mOhm) ;  34.060;C (mF) ;  366.666
+[2025-08-25 09:08:45]  Cell ID; 5;R0 (mOhm) ;  65.940;R (mOhm) ;  36.919;C (mF) ;  333.333
+[2025-08-25 09:08:45]  Cell ID; 6;R0 (mOhm) ;  64.120;R (mOhm) ;  36.850;C (mF) ;  366.666
+[2025-08-25 09:08:45]  Cell ID; 7;R0 (mOhm) ;  65.610;R (mOhm) ;  35.220;C (mF) ;  366.666
+[2025-08-25 09:08:45]  Cell ID; 8;R0 (mOhm) ;  64.129;R (mOhm) ;  33.639;C (mF) ;  366.666
+[2025-08-25 09:08:45]  Cell ID; 9;R0 (mOhm) ;  63.569;R (mOhm) ;  35.100;C (mF) ;  366.666
+[2025-08-25 09:08:45]  Cell ID; 10;R0 (mOhm) ;  62.159;R (mOhm) ;  37.560;C (mF) ;  366.666
+[2025-08-25 09:08:45]  Cell ID; 11;R0 (mOhm) ;  61.870;R (mOhm) ;  35.930;C (mF) ;  366.666
+[2025-08-25 09:08:45]  Cell ID; 12;R0 (mOhm) ;  62.350;R (mOhm) ;  37.509;C (mF) ;  366.666
+[2025-08-25 09:08:45]  Cell ID; 13;R0 (mOhm) ;  69.489;R (mOhm) ;  37.990;C (mF) ;  366.666
+[2025-08-25 09:08:45]  Cell ID; 14;R0 (mOhm) ;  63.740;R (mOhm) ;  33.440;C (mF) ;  366.666
+[2025-08-25 09:08:45]  Cell ID; 15;R0 (mOhm) ;  66.730;R (mOhm) ;  36.319;C (mF) ;  366.666
+[2025-08-25 09:08:45]  Cell ID; 16;R0 (mOhm) ;  64.580;R (mOhm) ;  33.810;C (mF) ;  366.666
+[2025-08-25 09:08:45]  Cell ID; 17;R0 (mOhm) ;  65.260;R (mOhm) ;  35.360;C (mF) ;  366.666
+[2025-08-25 09:08:45]  Cell ID; 18;R0 (mOhm) ;  66.050;R (mOhm) ;  37.029;C (mF) ;  333.333
+[2025-08-25 09:08:45]  Cell ID; 19;R0 (mOhm) ;  63.189;R (mOhm) ;  33.810;C (mF) ;  333.333
+[2025-08-25 09:08:45]  Cell ID; 20;R0 (mOhm) ;  66.330;R (mOhm) ;  35.130;C (mF) ;  366.666
+[2025-08-25 09:08:45]  Cell ID; 21;R0 (mOhm) ;  62.930;R (mOhm) ;  37.840;C (mF) ;  366.666
+[2025-08-25 09:08:45]  Cell ID; 22;R0 (mOhm) ;  66.610;R (mOhm) ;  37.530;C (mF) ;  333.333
+[2025-08-25 09:08:45]  Cell ID; 23;R0 (mOhm) ;  67.169;R (mOhm) ;  34.260;C (mF) ;  366.666
+[2025-08-25 09:08:45]  Cell ID; 24;R0 (mOhm) ;  64.860;R (mOhm) ;  33.639;C (mF) ;  366.666
+[2025-08-25 09:08:45]  INFO MONITORING: Sending I2C command to LAUNCH SDADCs
+[2025-08-25 09:08:46]  INFO MONITORING: SDADC RUNNING
+[2025-08-25 09:08:46]  INFO MONITORING: PEUs RUNNING
+[2025-08-25 09:08:46]  INFO MONITORING: State RUNNING
+[2025-08-25 09:08:46]  INFO 1553: State RUNNING
+[2025-08-25 09:08:46]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34762.000
+[2025-08-25 09:08:47]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  1;Temperature (C); 42.246
+[2025-08-25 09:08:47]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  2;Temperature (C); 42.490
+[2025-08-25 09:08:47]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  3;Temperature (C); 42.316
+[2025-08-25 09:08:47]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  4;Temperature (C); 42.458
+[2025-08-25 09:08:47]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  5;Temperature (C); 42.584
+[2025-08-25 09:08:47]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  6;Temperature (C); 42.730
+[2025-08-25 09:08:47]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  7;Temperature (C); 42.698
+[2025-08-25 09:08:47]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  8;Temperature (C); 42.766
+[2025-08-25 09:08:47]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  13;Temperature (C); 41.907
+[2025-08-25 09:08:47]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  14;Temperature (C); 41.972
+[2025-08-25 09:08:47]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  15;Temperature (C); 41.921
+[2025-08-25 09:08:47]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  16;Temperature (C); 41.892
+[2025-08-25 09:08:47]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  17;Temperature (C); 42.452
+[2025-08-25 09:08:47]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  18;Temperature (C); 42.606
+[2025-08-25 09:08:47]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  19;Temperature (C); 42.623
+[2025-08-25 09:08:47]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  20;Temperature (C); 42.687
+[2025-08-25 09:08:47]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  21;Temperature (C); 42.355
+[2025-08-25 09:08:47]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  22;Temperature (C); 42.573
+[2025-08-25 09:08:47]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  23;Temperature (C); 42.484
+[2025-08-25 09:08:47]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  24;Temperature (C); 42.403
+[2025-08-25 09:08:49]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34764.000
+[2025-08-25 09:08:49]  WARN MONITORING: Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -9.220
+[2025-08-25 09:08:49]  WARN MONITORING: Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -9.138
+[2025-08-25 09:08:49]  WARN MONITORING: Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -9.138
+[2025-08-25 09:08:49]  WARN MONITORING: Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -9.124
+[2025-08-25 09:08:50]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34764.000
+[2025-08-25 09:08:50]  WARN MONITORING: Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -16.410
+[2025-08-25 09:08:50]  WARN MONITORING: Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -16.298
+[2025-08-25 09:08:50]  WARN MONITORING: Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -16.301
+[2025-08-25 09:08:50]  WARN MONITORING: Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -16.284
+[2025-08-25 09:08:51]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34764.000
+[2025-08-25 09:08:51]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -23.106
+[2025-08-25 09:08:51]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -22.950
+[2025-08-25 09:08:51]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -22.952
+[2025-08-25 09:08:51]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -22.929
+[2025-08-25 09:08:52]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34764.000
+[2025-08-25 09:08:52]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -28.884
+[2025-08-25 09:08:52]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -28.903
+[2025-08-25 09:08:52]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -28.912
+[2025-08-25 09:08:52]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -28.873
+[2025-08-25 09:08:53]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34762.000
+[2025-08-25 09:08:53]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -30.000
+[2025-08-25 09:08:53]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -30.000
+[2025-08-25 09:08:53]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -30.000
+[2025-08-25 09:08:53]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -30.000
+[2025-08-25 09:08:54]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34762.000
+[2025-08-25 09:08:54]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -30.000
+[2025-08-25 09:08:54]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -30.000
+[2025-08-25 09:08:54]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -30.000
+[2025-08-25 09:08:54]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -30.000
+[2025-08-25 09:08:55]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34760.000
+[2025-08-25 09:08:55]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -30.000
+[2025-08-25 09:08:55]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -30.000
+[2025-08-25 09:08:55]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -30.000
+[2025-08-25 09:08:55]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -30.000
+[2025-08-25 09:08:56]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34764.000
+[2025-08-25 09:08:56]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -30.000
+[2025-08-25 09:08:56]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -30.000
+[2025-08-25 09:08:56]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -30.000
+[2025-08-25 09:08:56]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -30.000
+[2025-08-25 09:08:57]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34764.000
+[2025-08-25 09:08:57]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -30.000
+[2025-08-25 09:08:57]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -30.000
+[2025-08-25 09:08:57]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -30.000
+[2025-08-25 09:08:57]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -30.000
+[2025-08-25 09:08:58]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34764.000
+[2025-08-25 09:08:58]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -30.000
+[2025-08-25 09:08:58]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -30.000
+[2025-08-25 09:08:58]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -30.000
+[2025-08-25 09:08:58]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -30.000
+[2025-08-25 09:08:59]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34760.000
+[2025-08-25 09:08:59]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -30.000
+[2025-08-25 09:08:59]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -30.000
+[2025-08-25 09:08:59]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -30.000
+[2025-08-25 09:08:59]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -30.000
+[2025-08-25 09:09:00]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34760.000
+[2025-08-25 09:09:00]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -30.000
+[2025-08-25 09:09:00]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -30.000
+[2025-08-25 09:09:00]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -30.000
+[2025-08-25 09:09:00]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -30.000
+[2025-08-25 09:09:01]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34762.000
+[2025-08-25 09:09:01]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -30.000
+[2025-08-25 09:09:01]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -30.000
+[2025-08-25 09:09:01]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -30.000
+[2025-08-25 09:09:01]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -30.000
+[2025-08-25 09:09:02]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34768.000
+[2025-08-25 09:09:02]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -30.000
+[2025-08-25 09:09:02]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -30.000
+[2025-08-25 09:09:02]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -30.000
+[2025-08-25 09:09:02]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -30.000
+[2025-08-25 09:09:03]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34766.000
+[2025-08-25 09:09:03]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -30.000
+[2025-08-25 09:09:03]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -30.000
+[2025-08-25 09:09:03]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -30.000
+[2025-08-25 09:09:03]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -30.000
+[2025-08-25 09:09:04]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34760.000
+[2025-08-25 09:09:04]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -30.000
+[2025-08-25 09:09:04]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -30.000
+[2025-08-25 09:09:04]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -30.000
+[2025-08-25 09:09:04]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -30.000
+[2025-08-25 09:09:05]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34760.000
+[2025-08-25 09:09:05]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -30.000
+[2025-08-25 09:09:05]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -30.000
+[2025-08-25 09:09:05]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -30.000
+[2025-08-25 09:09:05]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -30.000
+[2025-08-25 09:09:06]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34758.000
+[2025-08-25 09:09:06]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -30.000
+[2025-08-25 09:09:06]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -30.000
+[2025-08-25 09:09:06]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -30.000
+[2025-08-25 09:09:06]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -30.000
+[2025-08-25 09:09:07]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34760.000
+[2025-08-25 09:09:07]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -30.000
+[2025-08-25 09:09:07]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -30.000
+[2025-08-25 09:09:07]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -30.000
+[2025-08-25 09:09:08]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -30.000
+[2025-08-25 09:09:09]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34764.000
+[2025-08-25 09:09:09]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -30.000
+[2025-08-25 09:09:09]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -30.000
+[2025-08-25 09:09:09]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -30.000
+[2025-08-25 09:09:09]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -30.000
+[2025-08-25 09:09:10]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34764.000
+[2025-08-25 09:09:10]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -30.000
+[2025-08-25 09:09:10]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -30.000
+[2025-08-25 09:09:10]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -30.000
+[2025-08-25 09:09:10]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -30.000
+[2025-08-25 09:09:11]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34762.000
+[2025-08-25 09:09:11]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -30.000
+[2025-08-25 09:09:11]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -30.000
+[2025-08-25 09:09:11]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -30.000
+[2025-08-25 09:09:11]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -30.000
+[2025-08-25 09:09:12]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34762.000
+[2025-08-25 09:09:12]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -30.000
+[2025-08-25 09:09:12]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -30.000
+[2025-08-25 09:09:12]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -30.000
+[2025-08-25 09:09:12]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -30.000
+[2025-08-25 09:09:13]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34764.000
+[2025-08-25 09:09:13]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -30.000
+[2025-08-25 09:09:13]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -30.000
+[2025-08-25 09:09:13]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -30.000
+[2025-08-25 09:09:13]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -30.000
+[2025-08-25 09:09:14]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34764.000
+[2025-08-25 09:09:14]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -30.000
+[2025-08-25 09:09:14]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -30.000
+[2025-08-25 09:09:14]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -30.000
+[2025-08-25 09:09:14]  ERROR MONITORING: Alarm Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -30.000
+[2025-08-25 09:09:15]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34766.000
+[2025-08-25 09:09:15]  WARN MONITORING: Cell Under-Temperature. Cell ID [1-24];  9;Temperature (C);  -7.929
+[2025-08-25 09:09:15]  WARN MONITORING: Cell Under-Temperature. Cell ID [1-24];  10;Temperature (C);  -7.853
+[2025-08-25 09:09:15]  WARN MONITORING: Cell Under-Temperature. Cell ID [1-24];  11;Temperature (C);  -7.883
+[2025-08-25 09:09:15]  WARN MONITORING: Cell Under-Temperature. Cell ID [1-24];  12;Temperature (C);  -7.920
+[2025-08-25 09:09:16]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34766.000
+[2025-08-25 09:09:17]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34762.000
+[2025-08-25 09:09:18]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34760.000
+[2025-08-25 09:09:19]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34758.000
+[2025-08-25 09:09:20]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34760.000
+[2025-08-25 09:09:21]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34766.000
+[2025-08-25 09:09:22]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34768.000
+[2025-08-25 09:09:23]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34766.000
+[2025-08-25 09:09:24]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34764.000
+[2025-08-25 09:09:25]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34762.000
+[2025-08-25 09:09:26]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34760.000
+[2025-08-25 09:09:27]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34762.000
+[2025-08-25 09:09:28]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34766.000
+[2025-08-25 09:09:29]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34764.000
+[2025-08-25 09:09:30]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34760.000
+[2025-08-25 09:09:31]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34758.000
+[2025-08-25 09:09:33]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34762.000
+[2025-08-25 09:09:34]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34762.000
+[2025-08-25 09:09:35]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34764.000
+[2025-08-25 09:09:36]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34762.000
+[2025-08-25 09:09:37]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34764.000
+[2025-08-25 09:09:38]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34758.000
+[2025-08-25 09:09:39]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34762.000
+[2025-08-25 09:09:40]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34766.000
+[2025-08-25 09:09:41]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34768.000
+[2025-08-25 09:09:42]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34764.000
+[2025-08-25 09:09:43]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34760.000
+[2025-08-25 09:09:44]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34764.000
+[2025-08-25 09:09:45]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34764.000
+[2025-08-25 09:09:46]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34768.000
+[2025-08-25 09:09:47]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34766.000
+[2025-08-25 09:09:48]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34762.000
+[2025-08-25 09:09:49]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34760.000
+[2025-08-25 09:09:50]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34764.000
+[2025-08-25 09:09:51]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34768.000
+[2025-08-25 09:09:52]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34764.000
+[2025-08-25 09:09:53]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34764.000
+[2025-08-25 09:09:54]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34760.000
+[2025-08-25 09:09:55]  ERROR MONITORING: Alarm Battery Over-Charge;  Voltage (mV);  34764.000
+[2025-08-25 09:10:43]  INFO MONITORIN
+[2025-08-25 09:10:44]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:10:47]  INFO MONITORING: Devices initialized correctly
+[2025-08-25 09:10:47]  INFO MONITORING: Starting devices ...
+[2025-08-25 09:10:47]  INFO MONITORING: Devices running
+[2025-08-25 09:10:47]  INFO MONITORING: State INITIALIZED
+[2025-08-25 09:12:02]  INFO 1553: Initializing devices ...
+[2025-08-25 09:12:02]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:12:02]  INFO MATH: Initializing devices ...
+[2025-08-25 09:12:02]  INFO MATH: Starting devices ...
+[2025-08-25 09:12:02]  INFO MATH: Devices running
+[2025-08-25 09:12:02]  INFO MATH: State INITIALIZED
+[2025-08-25 09:12:05]  INFO 1553: Initializing devices ...
+[2025-08-25 09:12:05]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:12:05]  INFO MATH: Initializing devices ...
+[2025-08-25 09:12:05]  ERROR MATH: Mail Boxes Interrupts not initialized correctly
+[2025-08-25 09:12:05]  ERROR MATH: Devices not initialized correctly
+[2025-08-25 09:12:06]  INFO 1553: Initialized devices. Checking HOLT ready ...
+[2025-08-25 09:12:06]  INFO 1553: Configuring HOLT ...
+[2025-08-25 09:12:06]  INFO 1553: RT Odd Parity  1
+[2025-08-25 09:12:06]  INFO 1553: RT Address  3
+[2025-08-25 09:12:06]  INFO 1553: Starting devices ...
+[2025-08-25 09:12:06]  INFO 1553: Devices running
+[2025-08-25 09:12:06]  INFO 1553: State INITIALIZED
+[2025-08-25 09:12:08]  INFO MONITORING: Devices initialized correctly
+[2025-08-25 09:12:08]  INFO MONITORING: Starting devices ...
+[2025-08-25 09:12:08]  INFO MONITORING: Devices running
+[2025-08-25 09:12:08]  INFO MONITORING: State INITIALIZED
+[2025-08-25 09:12:11]  INFO MONITORING: Restoring General data ...
+[2025-08-25 09:12:11]  INFO MONITORING: Inhibit Cells; 0
+[2025-08-25 09:12:11]  INFO MONITORING: Restoring Battery ...
+[2025-08-25 09:12:11]  SOC (%) ;  50.800;SOH C (%) ;  88.800;SOH R (%) ;  53.600
+[2025-08-25 09:12:11]  INFO MONITORING: Restoring Cells ...
+[2025-08-25 09:12:11]  Cell ID ; 1;SOC (%) ;  50.000;SOH C (%) ;  92.799;SOH R (%) ;  63.599
+[2025-08-25 09:12:11]  Cell ID ; 2;SOC (%) ;  50.000;SOH C (%) ;  86.400;SOH R (%) ;  57.599
+[2025-08-25 09:12:11]  Cell ID ; 3;SOC (%) ;  50.000;SOH C (%) ;  86.400;SOH R (%) ;  65.200
+[2025-08-25 09:12:11]  Cell ID ; 4;SOC (%) ;  50.400;SOH C (%) ;  84.400;SOH R (%) ;  62.800
+[2025-08-25 09:12:11]  Cell ID ; 5;SOC (%) ;  51.200;SOH C (%) ;  86.799;SOH R (%) ;  54.400
+[2025-08-25 09:12:11]  Cell ID ; 6;SOC (%) ;  51.599;SOH C (%) ;  86.400;SOH R (%) ;  54.799
+[2025-08-25 09:12:11]  Cell ID ; 7;SOC (%) ;  51.599;SOH C (%) ;  86.400;SOH R (%) ;  54.400
+[2025-08-25 09:12:11]  Cell ID ; 8;SOC (%) ;  52.000;SOH C (%) ;  92.400;SOH R (%) ;  65.200
+[2025-08-25 09:12:11]  Cell ID ; 9;SOC (%) ;  50.000;SOH C (%) ;  85.599;SOH R (%) ;  57.200
+[2025-08-25 09:12:11]  Cell ID ; 10;SOC (%) ;  49.599;SOH C (%) ;  84.000;SOH R (%) ;  51.200
+[2025-08-25 09:12:11]  Cell ID ; 11;SOC (%) ;  50.000;SOH C (%) ;  97.199;SOH R (%) ;  56.800
+[2025-08-25 09:12:11]  Cell ID ; 12;SOC (%) ;  50.800;SOH C (%) ;  86.000;SOH R (%) ;  56.000
+[2025-08-25 09:12:11]  Cell ID ; 13;SOC (%) ;  50.800;SOH C (%) ;  92.400;SOH R (%) ;  38.800
+[2025-08-25 09:12:11]  Cell ID ; 14;SOC (%) ;  51.599;SOH C (%) ;  92.400;SOH R (%) ;  53.600
+[2025-08-25 09:12:11]  Cell ID ; 15;SOC (%) ;  51.200;SOH C (%) ;  92.799;SOH R (%) ;  41.600
+[2025-08-25 09:12:11]  Cell ID ; 16;SOC (%) ;  52.000;SOH C (%) ;  92.799;SOH R (%) ;  57.200
+[2025-08-25 09:12:11]  Cell ID ; 17;SOC (%) ;  50.000;SOH C (%) ;  86.400;SOH R (%) ;  51.200
+[2025-08-25 09:12:11]  Cell ID ; 18;SOC (%) ;  50.000;SOH C (%) ;  86.400;SOH R (%) ;  46.000
+[2025-08-25 09:12:11]  Cell ID ; 19;SOC (%) ;  50.400;SOH C (%) ;  86.000;SOH R (%) ;  57.200
+[2025-08-25 09:12:11]  Cell ID ; 20;SOC (%) ;  50.800;SOH C (%) ;  92.799;SOH R (%) ;  51.200
+[2025-08-25 09:12:11]  Cell ID ; 21;SOC (%) ;  51.200;SOH C (%) ;  85.599;SOH R (%) ;  49.200
+[2025-08-25 09:12:11]  Cell ID ; 22;SOC (%) ;  51.200;SOH C (%) ;  86.400;SOH R (%) ;  40.400
+[2025-08-25 09:12:11]  Cell ID ; 23;SOC (%) ;  51.599;SOH C (%) ;  84.000;SOH R (%) ;  47.200
+[2025-08-25 09:12:11]  Cell ID ; 24;SOC (%) ;  51.599;SOH C (%) ;  95.200;SOH R (%) ;  59.600
+[2025-08-25 09:12:11]  INFO MONITORING: Restoring Q ...
+[2025-08-25 09:12:11]  Cell ID; 1 ;Q ;  61464.000
+[2025-08-25 09:12:11]  Cell ID; 2 ;Q ;  61192.000
+[2025-08-25 09:12:11]  Cell ID; 3 ;Q ;  61197.000
+[2025-08-25 09:12:11]  Cell ID; 4 ;Q ;  61206.000
+[2025-08-25 09:12:11]  Cell ID; 5 ;Q ;  61203.000
+[2025-08-25 09:12:11]  Cell ID; 6 ;Q ;  61196.000
+[2025-08-25 09:12:11]  Cell ID; 7 ;Q ;  61195.000
+[2025-08-25 09:12:11]  Cell ID; 8 ;Q ;  61464.000
+[2025-08-25 09:12:11]  Cell ID; 9 ;Q ;  61185.000
+[2025-08-25 09:12:11]  Cell ID; 10 ;Q ;  61192.000
+[2025-08-25 09:12:11]  Cell ID; 11 ;Q ;  61468.000
+[2025-08-25 09:12:11]  Cell ID; 12 ;Q ;  61194.000
+[2025-08-25 09:12:11]  Cell ID; 13 ;Q ;  61462.000
+[2025-08-25 09:12:11]  Cell ID; 14 ;Q ;  61469.000
+[2025-08-25 09:12:11]  Cell ID; 15 ;Q ;  61460.000
+[2025-08-25 09:12:11]  Cell ID; 16 ;Q ;  61472.000
+[2025-08-25 09:12:11]  Cell ID; 17 ;Q ;  61185.000
+[2025-08-25 09:12:11]  Cell ID; 18 ;Q ;  61192.000
+[2025-08-25 09:12:11]  Cell ID; 19 ;Q ;  61197.000
+[2025-08-25 09:12:11]  Cell ID; 20 ;Q ;  61472.000
+[2025-08-25 09:12:11]  Cell ID; 21 ;Q ;  61198.000
+[2025-08-25 09:12:11]  Cell ID; 22 ;Q ;  61206.000
+[2025-08-25 09:12:11]  Cell ID; 23 ;Q ;  61192.000
+[2025-08-25 09:12:11]  Cell ID; 24 ;Q ;  61468.000
+[2025-08-25 09:12:11]  INFO MONITORING: Restoring Cell Parameters ...
+[2025-08-25 09:12:11]  Cell ID; 1;R0 (mOhm) ;  63.170;R (mOhm) ;  36.880;C (mF) ;  333.333
+[2025-08-25 09:12:11]  Cell ID; 2;R0 (mOhm) ;  65.090;R (mOhm) ;  35.790;C (mF) ;  366.666
+[2025-08-25 09:12:11]  Cell ID; 3;R0 (mOhm) ;  63.239;R (mOhm) ;  34.520;C (mF) ;  366.666
+[2025-08-25 09:12:11]  Cell ID; 4;R0 (mOhm) ;  65.029;R (mOhm) ;  34.060;C (mF) ;  366.666
+[2025-08-25 09:12:11]  Cell ID; 5;R0 (mOhm) ;  65.940;R (mOhm) ;  36.909;C (mF) ;  333.333
+[2025-08-25 09:12:11]  Cell ID; 6;R0 (mOhm) ;  64.120;R (mOhm) ;  36.850;C (mF) ;  366.666
+[2025-08-25 09:12:11]  Cell ID; 7;R0 (mOhm) ;  65.599;R (mOhm) ;  35.220;C (mF) ;  366.666
+[2025-08-25 09:12:11]  Cell ID; 8;R0 (mOhm) ;  64.129;R (mOhm) ;  33.639;C (mF) ;  366.666
+[2025-08-25 09:12:11]  Cell ID; 9;R0 (mOhm) ;  63.569;R (mOhm) ;  35.100;C (mF) ;  366.666
+[2025-08-25 09:12:11]  Cell ID; 10;R0 (mOhm) ;  62.159;R (mOhm) ;  37.560;C (mF) ;  366.666
+[2025-08-25 09:12:11]  Cell ID; 11;R0 (mOhm) ;  61.870;R (mOhm) ;  35.930;C (mF) ;  366.666
+[2025-08-25 09:12:11]  Cell ID; 12;R0 (mOhm) ;  62.350;R (mOhm) ;  37.509;C (mF) ;  366.666
+[2025-08-25 09:12:11]  Cell ID; 13;R0 (mOhm) ;  69.489;R (mOhm) ;  37.990;C (mF) ;  366.666
+[2025-08-25 09:12:11]  Cell ID; 14;R0 (mOhm) ;  63.740;R (mOhm) ;  33.440;C (mF) ;  366.666
+[2025-08-25 09:12:11]  Cell ID; 15;R0 (mOhm) ;  66.730;R (mOhm) ;  36.319;C (mF) ;  366.666
+[2025-08-25 09:12:11]  Cell ID; 16;R0 (mOhm) ;  64.580;R (mOhm) ;  33.810;C (mF) ;  366.666
+[2025-08-25 09:12:11]  Cell ID; 17;R0 (mOhm) ;  65.260;R (mOhm) ;  35.360;C (mF) ;  366.666
+[2025-08-25 09:12:11]  Cell ID; 18;R0 (mOhm) ;  66.050;R (mOhm) ;  37.029;C (mF) ;  333.333
+[2025-08-25 09:12:11]  Cell ID; 19;R0 (mOhm) ;  63.180;R (mOhm) ;  33.810;C (mF) ;  333.333
+[2025-08-25 09:12:11]  Cell ID; 20;R0 (mOhm) ;  66.330;R (mOhm) ;  35.130;C (mF) ;  366.666
+[2025-08-25 09:12:11]  Cell ID; 21;R0 (mOhm) ;  62.930;R (mOhm) ;  37.840;C (mF) ;  366.666
+[2025-08-25 09:12:11]  Cell ID; 22;R0 (mOhm) ;  66.610;R (mOhm) ;  37.530;C (mF) ;  333.333
+[2025-08-25 09:12:11]  Cell ID; 23;R0 (mOhm) ;  67.169;R (mOhm) ;  34.260;C (mF) ;  366.666
+[2025-08-25 09:12:11]  Cell ID; 24;R0 (mOhm) ;  64.860;R (mOhm) ;  33.639;C (mF) ;  366.666
+[2025-08-25 09:12:35]  INFO 1553: Initializing devices ...
+[2025-08-25 09:12:35]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:12:35]  INFO MATH: Initializing devices ...
+[2025-08-25 09:12:35]  INFO MATH: Starting devices ...
+[2025-08-25 09:12:35]  INFO MATH: Devices running
+[2025-08-25 09:12:35]  INFO MATH: State INITIALIZED
+[2025-08-25 09:12:36]  INFO 1553: Initialized devices. Checking HOLT ready ...
+[2025-08-25 09:12:36]  INFO 1553: Configuring HOLT ...
+[2025-08-25 09:12:36]  INFO 1553: RT Odd Parity  1
+[2025-08-25 09:12:36]  INFO 1553: RT Address  3
+[2025-08-25 09:12:36]  INFO 1553: Starting devices ...
+[2025-08-25 09:12:36]  INFO 1553: Devices running
+[2025-08-25 09:12:36]  INFO 1553: State INITIALIZED
+[2025-08-25 09:12:38]  INFO MONITORING: Devices initialized correctly
+[2025-08-25 09:12:38]  INFO MONITORING: Starting devices ...
+[2025-08-25 09:12:38]  INFO MONITORING: Devices running
+[2025-08-25 09:12:38]  INFO MONITORING: State INITIALIZED
+[2025-08-25 09:12:41]  INFO MONITORING: Restoring General data ...
+[2025-08-25 09:12:41]  INFO MONITORING: Inhibit Cells; 0
+[2025-08-25 09:12:41]  INFO MONITORING: Restoring Battery ...
+[2025-08-25 09:12:41]  SOC (%) ;  50.800;SOH C (%) ;  88.800;SOH R (%) ;  53.600
+[2025-08-25 09:12:41]  INFO MONITORING: Restoring Cells ...
+[2025-08-25 09:12:41]  Cell ID ; 1;SOC (%) ;  50.000;SOH C (%) ;  92.799;SOH R (%) ;  63.599
+[2025-08-25 09:12:41]  Cell ID ; 2;SOC (%) ;  50.000;SOH C (%) ;  86.400;SOH R (%) ;  57.599
+[2025-08-25 09:12:41]  Cell ID ; 3;SOC (%) ;  50.000;SOH C (%) ;  86.400;SOH R (%) ;  65.200
+[2025-08-25 09:12:41]  Cell ID ; 4;SOC (%) ;  50.400;SOH C (%) ;  84.400;SOH R (%) ;  62.800
+[2025-08-25 09:12:41]  Cell ID ; 5;SOC (%) ;  51.200;SOH C (%) ;  86.799;SOH R (%) ;  54.400
+[2025-08-25 09:12:41]  Cell ID ; 6;SOC (%) ;  51.599;SOH C (%) ;  86.400;SOH R (%) ;  54.799
+[2025-08-25 09:12:41]  Cell ID ; 7;SOC (%) ;  51.599;SOH C (%) ;  86.400;SOH R (%) ;  54.400
+[2025-08-25 09:12:41]  Cell ID ; 8;SOC (%) ;  52.000;SOH C (%) ;  92.400;SOH R (%) ;  65.200
+[2025-08-25 09:12:41]  Cell ID ; 9;SOC (%) ;  50.000;SOH C (%) ;  85.599;SOH R (%) ;  57.200
+[2025-08-25 09:12:41]  Cell ID ; 10;SOC (%) ;  49.599;SOH C (%) ;  84.000;SOH R (%) ;  51.200
+[2025-08-25 09:12:41]  Cell ID ; 11;SOC (%) ;  50.000;SOH C (%) ;  97.199;SOH R (%) ;  56.800
+[2025-08-25 09:12:41]  Cell ID ; 12;SOC (%) ;  50.800;SOH C (%) ;  86.000;SOH R (%) ;  56.000
+[2025-08-25 09:12:41]  Cell ID ; 13;SOC (%) ;  50.800;SOH C (%) ;  92.400;SOH R (%) ;  38.800
+[2025-08-25 09:12:41]  Cell ID ; 14;SOC (%) ;  51.599;SOH C (%) ;  92.400;SOH R (%) ;  53.600
+[2025-08-25 09:12:41]  Cell ID ; 15;SOC (%) ;  51.200;SOH C (%) ;  92.799;SOH R (%) ;  41.600
+[2025-08-25 09:12:41]  Cell ID ; 16;SOC (%) ;  52.000;SOH C (%) ;  92.799;SOH R (%) ;  57.200
+[2025-08-25 09:12:41]  Cell ID ; 17;SOC (%) ;  50.000;SOH C (%) ;  86.400;SOH R (%) ;  51.200
+[2025-08-25 09:12:41]  Cell ID ; 18;SOC (%) ;  50.000;SOH C (%) ;  86.400;SOH R (%) ;  46.000
+[2025-08-25 09:12:41]  Cell ID ; 19;SOC (%) ;  50.400;SOH C (%) ;  86.000;SOH R (%) ;  57.200
+[2025-08-25 09:12:41]  Cell ID ; 20;SOC (%) ;  50.800;SOH C (%) ;  92.799;SOH R (%) ;  51.200
+[2025-08-25 09:12:41]  Cell ID ; 21;SOC (%) ;  51.200;SOH C (%) ;  85.599;SOH R (%) ;  49.200
+[2025-08-25 09:12:41]  Cell ID ; 22;SOC (%) ;  51.200;SOH C (%) ;  86.400;SOH R (%) ;  40.400
+[2025-08-25 09:12:41]  Cell ID ; 23;SOC (%) ;  51.599;SOH C (%) ;  84.000;SOH R (%) ;  47.200
+[2025-08-25 09:12:41]  Cell ID ; 24;SOC (%) ;  51.599;SOH C (%) ;  95.200;SOH R (%) ;  59.600
+[2025-08-25 09:12:41]  INFO MONITORING: Restoring Q ...
+[2025-08-25 09:12:41]  Cell ID; 1 ;Q ;  61464.000
+[2025-08-25 09:12:41]  Cell ID; 2 ;Q ;  61192.000
+[2025-08-25 09:12:41]  Cell ID; 3 ;Q ;  61197.000
+[2025-08-25 09:12:41]  Cell ID; 4 ;Q ;  61206.000
+[2025-08-25 09:12:41]  Cell ID; 5 ;Q ;  61203.000
+[2025-08-25 09:12:41]  Cell ID; 6 ;Q ;  61196.000
+[2025-08-25 09:12:41]  Cell ID; 7 ;Q ;  61195.000
+[2025-08-25 09:12:41]  Cell ID; 8 ;Q ;  61464.000
+[2025-08-25 09:12:41]  Cell ID; 9 ;Q ;  61185.000
+[2025-08-25 09:12:41]  Cell ID; 10 ;Q ;  61192.000
+[2025-08-25 09:12:41]  Cell ID; 11 ;Q ;  61468.000
+[2025-08-25 09:12:41]  Cell ID; 12 ;Q ;  61194.000
+[2025-08-25 09:12:41]  Cell ID; 13 ;Q ;  61462.000
+[2025-08-25 09:12:41]  Cell ID; 14 ;Q ;  61469.000
+[2025-08-25 09:12:41]  Cell ID; 15 ;Q ;  61460.000
+[2025-08-25 09:12:41]  Cell ID; 16 ;Q ;  61472.000
+[2025-08-25 09:12:41]  Cell ID; 17 ;Q ;  61185.000
+[2025-08-25 09:12:41]  Cell ID; 18 ;Q ;  61192.000
+[2025-08-25 09:12:41]  Cell ID; 19 ;Q ;  61197.000
+[2025-08-25 09:12:41]  Cell ID; 20 ;Q ;  61472.000
+[2025-08-25 09:12:41]  Cell ID; 21 ;Q ;  61198.000
+[2025-08-25 09:12:41]  Cell ID; 22 ;Q ;  61206.000
+[2025-08-25 09:12:41]  Cell ID; 23 ;Q ;  61192.000
+[2025-08-25 09:12:41]  Cell ID; 24 ;Q ;  61468.000
+[2025-08-25 09:12:41]  INFO MONITORING: Restoring Cell Parameters ...
+[2025-08-25 09:12:41]  Cell ID; 1;R0 (mOhm) ;  63.170;R (mOhm) ;  36.880;C (mF) ;  333.333
+[2025-08-25 09:12:41]  Cell ID; 2;R0 (mOhm) ;  65.090;R (mOhm) ;  35.790;C (mF) ;  366.666
+[2025-08-25 09:12:41]  Cell ID; 3;R0 (mOhm) ;  63.239;R (mOhm) ;  34.520;C (mF) ;  366.666
+[2025-08-25 09:12:41]  Cell ID; 4;R0 (mOhm) ;  65.029;R (mOhm) ;  34.060;C (mF) ;  366.666
+[2025-08-25 09:12:41]  Cell ID; 5;R0 (mOhm) ;  65.940;R (mOhm) ;  36.909;C (mF) ;  333.333
+[2025-08-25 09:12:41]  Cell ID; 6;R0 (mOhm) ;  64.120;R (mOhm) ;  36.850;C (mF) ;  366.666
+[2025-08-25 09:12:41]  Cell ID; 7;R0 (mOhm) ;  65.599;R (mOhm) ;  35.220;C (mF) ;  366.666
+[2025-08-25 09:12:41]  Cell ID; 8;R0 (mOhm) ;  64.129;R (mOhm) ;  33.639;C (mF) ;  366.666
+[2025-08-25 09:12:41]  Cell ID; 9;R0 (mOhm) ;  63.569;R (mOhm) ;  35.100;C (mF) ;  366.666
+[2025-08-25 09:12:41]  Cell ID; 10;R0 (mOhm) ;  62.159;R (mOhm) ;  37.560;C (mF) ;  366.666
+[2025-08-25 09:12:41]  Cell ID; 11;R0 (mOhm) ;  61.870;R (mOhm) ;  35.930;C (mF) ;  366.666
+[2025-08-25 09:12:41]  Cell ID; 12;R0 (mOhm) ;  62.350;R (mOhm) ;  37.509;C (mF) ;  366.666
+[2025-08-25 09:12:41]  Cell ID; 13;R0 (mOhm) ;  69.489;R (mOhm) ;  37.990;C (mF) ;  366.666
+[2025-08-25 09:12:41]  Cell ID; 14;R0 (mOhm) ;  63.740;R (mOhm) ;  33.440;C (mF) ;  366.666
+[2025-08-25 09:12:41]  Cell ID; 15;R0 (mOhm) ;  66.730;R (mOhm) ;  36.319;C (mF) ;  366.666
+[2025-08-25 09:12:41]  Cell ID; 16;R0 (mOhm) ;  64.580;R (mOhm) ;  33.810;C (mF) ;  366.666
+[2025-08-25 09:12:41]  Cell ID; 17;R0 (mOhm) ;  65.260;R (mOhm) ;  35.360;C (mF) ;  366.666
+[2025-08-25 09:12:41]  Cell ID; 18;R0 (mOhm) ;  66.050;R (mOhm) ;  37.029;C (mF) ;  333.333
+[2025-08-25 09:12:41]  Cell ID; 19;R0 (mOhm) ;  63.180;R (mOhm) ;  33.810;C (mF) ;  333.333
+[2025-08-25 09:12:41]  Cell ID; 20;R0 (mOhm) ;  66.330;R (mOhm) ;  35.130;C (mF) ;  366.666
+[2025-08-25 09:12:41]  Cell ID; 21;R0 (mOhm) ;  62.930;R (mOhm) ;  37.840;C (mF) ;  366.666
+[2025-08-25 09:12:41]  Cell ID; 22;R0 (mOhm) ;  66.610;R (mOhm) ;  37.530;C (mF) ;  333.333
+[2025-08-25 09:12:41]  Cell ID; 23;R0 (mOhm) ;  67.169;R (mOhm) ;  34.260;C (mF) ;  366.666
+[2025-08-25 09:12:41]  Cell ID; 24;R0 (mOhm) ;  64.860;R (mOhm) ;  33.639;C (mF) ;  366.666
+[2025-08-25 09:12:41]  INFO MONITORING: Sending I2C command to LAUNCH SDADCs
+[2025-08-25 09:12:41]  INFO MONITORING: SDADC RUNNING
+[2025-08-25 09:12:41]  INFO MONITORING: PEUs RUNNING
+[2025-08-25 09:12:41]  INFO MONITORING: State RUNNING
+[2025-08-25 09:12:41]  INFO 1553: State RUNNING
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  1;Temperature (C); 42.244
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  2;Temperature (C); 42.495
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  3;Temperature (C); 42.316
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  4;Temperature (C); 42.446
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  5;Temperature (C); 42.561
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  6;Temperature (C); 42.735
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  7;Temperature (C); 42.695
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  8;Temperature (C); 42.809
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  9;Temperature (C); 42.246
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  10;Temperature (C); 42.253
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  11;Temperature (C); 42.183
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  12;Temperature (C); 42.107
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  13;Temperature (C); 41.895
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  14;Temperature (C); 41.952
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  15;Temperature (C); 41.876
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  16;Temperature (C); 41.852
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  17;Temperature (C); 42.463
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  18;Temperature (C); 42.658
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  19;Temperature (C); 42.669
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  20;Temperature (C); 42.947
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  21;Temperature (C); 42.326
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  22;Temperature (C); 42.580
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  23;Temperature (C); 42.450
+[2025-08-25 09:12:42]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  24;Temperature (C); 42.435
+[2025-08-25 09:17:07]  INFO 1553: Initializing devices ...
+[2025-08-25 09:17:07]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:17:07]  INFO MATH: Initializing devices ...
+[2025-08-25 09:17:07]  INFO MATH: Starting devices ...
+[2025-08-25 09:17:07]  INFO MATH: Devices running
+[2025-08-25 09:17:07]  INFO MATH: State INITIALIZED
+[2025-08-25 09:18:19]  INFO 1553: Initializing devices ...
+[2025-08-25 09:18:19]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:18:19]  INFO MATH: Initializing devices ...
+[2025-08-25 09:18:19]  INFO MATH: Starting devices ...
+[2025-08-25 09:18:19]  INFO MATH: Devices running
+[2025-08-25 09:18:19]  INFO MATH: State INITIALIZED
+[2025-08-25 09:18:22]  INFO 1553: Initializing devices ...
+[2025-08-25 09:18:22]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:18:22]  INFO MATH: Initializing devices ...
+[2025-08-25 09:18:22]  ERROR MATH: Mail Boxes Interrupts not initialized correctly
+[2025-08-25 09:18:22]  ERROR MATH: Devices not initialized correctly
+[2025-08-25 09:18:23]  INFO 1553: Initialized devices. Checking HOLT ready ...
+[2025-08-25 09:18:23]  INFO 1553: Configuring HOLT ...
+[2025-08-25 09:18:23]  INFO 1553: RT Odd Parity  1
+[2025-08-25 09:18:23]  INFO 1553: RT Address  3
+[2025-08-25 09:18:23]  INFO 1553: Starting devices ...
+[2025-08-25 09:18:23]  INFO 1553: Devices running
+[2025-08-25 09:18:23]  INFO 1553: State INITIALIZED
+[2025-08-25 09:18:25]  INFO MONITORING: Devices initialized correctly
+[2025-08-25 09:18:25]  INFO MONITORING: Starting devices ...
+[2025-08-25 09:18:25]  INFO MONITORING: Devices running
+[2025-08-25 09:18:25]  INFO MONITORING: State INITIALIZED
+[2025-08-25 09:18:35]  INFO MONITORING: Restoring General data ...
+[2025-08-25 09:18:35]  INFO MONITORING: Inhibit Cells; 0
+[2025-08-25 09:18:35]  INFO MONITORING: Restoring Battery ...
+[2025-08-25 09:18:35]  SOC (%) ;  50.000;SOH C (%) ;  88.400;SOH R (%) ;  53.600
+[2025-08-25 09:18:35]  INFO MONITORING: Restoring Cells ...
+[2025-08-25 09:18:35]  Cell ID ; 1;SOC (%) ;  49.200;SOH C (%) ;  92.400;SOH R (%) ;  63.200
+[2025-08-25 09:18:35]  Cell ID ; 2;SOC (%) ;  49.200;SOH C (%) ;  86.400;SOH R (%) ;  57.200
+[2025-08-25 09:18:35]  Cell ID ; 3;SOC (%) ;  49.200;SOH C (%) ;  86.400;SOH R (%) ;  65.200
+[2025-08-25 09:18:35]  Cell ID ; 4;SOC (%) ;  49.599;SOH C (%) ;  84.000;SOH R (%) ;  62.800
+[2025-08-25 09:18:35]  Cell ID ; 5;SOC (%) ;  50.400;SOH C (%) ;  86.400;SOH R (%) ;  54.400
+[2025-08-25 09:18:35]  Cell ID ; 6;SOC (%) ;  50.800;SOH C (%) ;  86.400;SOH R (%) ;  54.400
+[2025-08-25 09:18:35]  Cell ID ; 7;SOC (%) ;  50.800;SOH C (%) ;  86.400;SOH R (%) ;  54.400
+[2025-08-25 09:18:35]  Cell ID ; 8;SOC (%) ;  51.200;SOH C (%) ;  92.400;SOH R (%) ;  65.200
+[2025-08-25 09:18:35]  Cell ID ; 9;SOC (%) ;  49.200;SOH C (%) ;  85.599;SOH R (%) ;  57.200
+[2025-08-25 09:18:35]  Cell ID ; 10;SOC (%) ;  48.799;SOH C (%) ;  83.600;SOH R (%) ;  51.200
+[2025-08-25 09:18:35]  Cell ID ; 11;SOC (%) ;  49.200;SOH C (%) ;  97.199;SOH R (%) ;  56.800
+[2025-08-25 09:18:35]  Cell ID ; 12;SOC (%) ;  50.000;SOH C (%) ;  86.000;SOH R (%) ;  56.000
+[2025-08-25 09:18:35]  Cell ID ; 13;SOC (%) ;  50.000;SOH C (%) ;  92.400;SOH R (%) ;  38.800
+[2025-08-25 09:18:35]  Cell ID ; 14;SOC (%) ;  50.800;SOH C (%) ;  92.400;SOH R (%) ;  53.600
+[2025-08-25 09:18:35]  Cell ID ; 15;SOC (%) ;  50.400;SOH C (%) ;  92.400;SOH R (%) ;  41.600
+[2025-08-25 09:18:35]  Cell ID ; 16;SOC (%) ;  51.200;SOH C (%) ;  92.400;SOH R (%) ;  57.200
+[2025-08-25 09:18:35]  Cell ID ; 17;SOC (%) ;  49.200;SOH C (%) ;  86.400;SOH R (%) ;  51.200
+[2025-08-25 09:18:35]  Cell ID ; 18;SOC (%) ;  49.200;SOH C (%) ;  86.400;SOH R (%) ;  46.000
+[2025-08-25 09:18:35]  Cell ID ; 19;SOC (%) ;  49.599;SOH C (%) ;  86.000;SOH R (%) ;  57.200
+[2025-08-25 09:18:35]  Cell ID ; 20;SOC (%) ;  50.000;SOH C (%) ;  92.400;SOH R (%) ;  51.200
+[2025-08-25 09:18:35]  Cell ID ; 21;SOC (%) ;  50.400;SOH C (%) ;  85.599;SOH R (%) ;  49.200
+[2025-08-25 09:18:35]  Cell ID ; 22;SOC (%) ;  50.400;SOH C (%) ;  86.400;SOH R (%) ;  40.400
+[2025-08-25 09:18:35]  Cell ID ; 23;SOC (%) ;  50.800;SOH C (%) ;  83.600;SOH R (%) ;  47.200
+[2025-08-25 09:18:35]  Cell ID ; 24;SOC (%) ;  50.800;SOH C (%) ;  95.200;SOH R (%) ;  59.600
+[2025-08-25 09:18:35]  INFO MONITORING: Restoring Q ...
+[2025-08-25 09:18:35]  Cell ID; 1 ;Q ;  61464.000
+[2025-08-25 09:18:35]  Cell ID; 2 ;Q ;  61192.000
+[2025-08-25 09:18:35]  Cell ID; 3 ;Q ;  61197.000
+[2025-08-25 09:18:35]  Cell ID; 4 ;Q ;  61206.000
+[2025-08-25 09:18:35]  Cell ID; 5 ;Q ;  61203.000
+[2025-08-25 09:18:35]  Cell ID; 6 ;Q ;  61196.000
+[2025-08-25 09:18:35]  Cell ID; 7 ;Q ;  61195.000
+[2025-08-25 09:18:35]  Cell ID; 8 ;Q ;  61464.000
+[2025-08-25 09:18:35]  Cell ID; 9 ;Q ;  61185.000
+[2025-08-25 09:18:35]  Cell ID; 10 ;Q ;  61192.000
+[2025-08-25 09:18:35]  Cell ID; 11 ;Q ;  61468.000
+[2025-08-25 09:18:35]  Cell ID; 12 ;Q ;  61194.000
+[2025-08-25 09:18:35]  Cell ID; 13 ;Q ;  61462.000
+[2025-08-25 09:18:35]  Cell ID; 14 ;Q ;  61469.000
+[2025-08-25 09:18:35]  Cell ID; 15 ;Q ;  61460.000
+[2025-08-25 09:18:35]  Cell ID; 16 ;Q ;  61472.000
+[2025-08-25 09:18:35]  Cell ID; 17 ;Q ;  61185.000
+[2025-08-25 09:18:35]  Cell ID; 18 ;Q ;  61192.000
+[2025-08-25 09:18:35]  Cell ID; 19 ;Q ;  61197.000
+[2025-08-25 09:18:35]  Cell ID; 20 ;Q ;  61472.000
+[2025-08-25 09:18:35]  Cell ID; 21 ;Q ;  61198.000
+[2025-08-25 09:18:35]  Cell ID; 22 ;Q ;  61206.000
+[2025-08-25 09:18:35]  Cell ID; 23 ;Q ;  61192.000
+[2025-08-25 09:18:35]  Cell ID; 24 ;Q ;  61468.000
+[2025-08-25 09:18:35]  INFO MONITORING: Restoring Cell Parameters ...
+[2025-08-25 09:18:35]  Cell ID; 1;R0 (mOhm) ;  63.170;R (mOhm) ;  36.880;C (mF) ;  333.333
+[2025-08-25 09:18:35]  Cell ID; 2;R0 (mOhm) ;  65.090;R (mOhm) ;  35.790;C (mF) ;  366.666
+[2025-08-25 09:18:35]  Cell ID; 3;R0 (mOhm) ;  63.229;R (mOhm) ;  34.520;C (mF) ;  366.666
+[2025-08-25 09:18:35]  Cell ID; 4;R0 (mOhm) ;  65.029;R (mOhm) ;  34.060;C (mF) ;  366.666
+[2025-08-25 09:18:35]  Cell ID; 5;R0 (mOhm) ;  65.940;R (mOhm) ;  36.909;C (mF) ;  333.333
+[2025-08-25 09:18:35]  Cell ID; 6;R0 (mOhm) ;  64.120;R (mOhm) ;  36.850;C (mF) ;  366.666
+[2025-08-25 09:18:35]  Cell ID; 7;R0 (mOhm) ;  65.599;R (mOhm) ;  35.220;C (mF) ;  366.666
+[2025-08-25 09:18:35]  Cell ID; 8;R0 (mOhm) ;  64.129;R (mOhm) ;  33.639;C (mF) ;  366.666
+[2025-08-25 09:18:35]  Cell ID; 9;R0 (mOhm) ;  63.569;R (mOhm) ;  35.100;C (mF) ;  366.666
+[2025-08-25 09:18:35]  Cell ID; 10;R0 (mOhm) ;  62.159;R (mOhm) ;  37.560;C (mF) ;  366.666
+[2025-08-25 09:18:35]  Cell ID; 11;R0 (mOhm) ;  61.870;R (mOhm) ;  35.930;C (mF) ;  366.666
+[2025-08-25 09:18:35]  Cell ID; 12;R0 (mOhm) ;  62.350;R (mOhm) ;  37.509;C (mF) ;  366.666
+[2025-08-25 09:18:35]  Cell ID; 13;R0 (mOhm) ;  69.489;R (mOhm) ;  37.990;C (mF) ;  366.666
+[2025-08-25 09:18:35]  Cell ID; 14;R0 (mOhm) ;  63.740;R (mOhm) ;  33.440;C (mF) ;  366.666
+[2025-08-25 09:18:35]  Cell ID; 15;R0 (mOhm) ;  66.730;R (mOhm) ;  36.319;C (mF) ;  366.666
+[2025-08-25 09:18:35]  Cell ID; 16;R0 (mOhm) ;  64.580;R (mOhm) ;  33.810;C (mF) ;  366.666
+[2025-08-25 09:18:35]  Cell ID; 17;R0 (mOhm) ;  65.260;R (mOhm) ;  35.360;C (mF) ;  366.666
+[2025-08-25 09:18:35]  Cell ID; 18;R0 (mOhm) ;  66.050;R (mOhm) ;  37.029;C (mF) ;  333.333
+[2025-08-25 09:18:35]  Cell ID; 19;R0 (mOhm) ;  63.170;R (mOhm) ;  33.810;C (mF) ;  333.333
+[2025-08-25 09:18:35]  Cell ID; 20;R0 (mOhm) ;  66.330;R (mOhm) ;  35.130;C (mF) ;  366.666
+[2025-08-25 09:18:35]  Cell ID; 21;R0 (mOhm) ;  62.930;R (mOhm) ;  37.840;C (mF) ;  366.666
+[2025-08-25 09:18:35]  Cell ID; 22;R0 (mOhm) ;  66.610;R (mOhm) ;  37.530;C (mF) ;  333.333
+[2025-08-25 09:18:35]  Cell ID; 23;R0 (mOhm) ;  67.169;R (mOhm) ;  34.260;C (mF) ;  366.666
+[2025-08-25 09:18:35]  Cell ID; 24;R0 (mOhm) ;  64.860;R (mOhm) ;  33.639;C (mF) ;  366.666
+[2025-08-25 09:18:35]  INFO MONITORING: Write Q on SRAM
+[2025-08-25 09:18:35]  Cell ID; 1; Q; 8193 
+[2025-08-25 09:18:35]  Cell ID; 2; Q; 8196 
+[2025-08-25 09:18:35]  Cell ID; 3; Q; 8188 
+[2025-08-25 09:18:35]  Cell ID; 4; Q; 8199 
+[2025-08-25 09:18:35]  Cell ID; 5; Q; 8185 
+[2025-08-25 09:18:35]  Cell ID; 6; Q; 8169 
+[2025-08-25 09:18:35]  Cell ID; 7; Q; 8200 
+[2025-08-25 09:18:35]  Cell ID; 8; Q; 7850 
+[2025-08-25 09:18:35]  Cell ID; 9; Q; 8143 
+[2025-08-25 09:18:35]  Cell ID; 10; Q; 8175 
+[2025-08-25 09:18:35]  Cell ID; 11; Q; 8200 
+[2025-08-25 09:18:35]  Cell ID; 12; Q; 8148 
+[2025-08-25 09:18:35]  Cell ID; 13; Q; 8134 
+[2025-08-25 09:18:35]  Cell ID; 14; Q; 8194 
+[2025-08-25 09:18:35]  Cell ID; 15; Q; 8200 
+[2025-08-25 09:18:35]  Cell ID; 16; Q; 8191 
+[2025-08-25 09:18:35]  Cell ID; 17; Q; 8024 
+[2025-08-25 09:18:35]  Cell ID; 18; Q; 8154 
+[2025-08-25 09:18:35]  Cell ID; 19; Q; 8182 
+[2025-08-25 09:18:35]  Cell ID; 20; Q; 8156 
+[2025-08-25 09:18:35]  Cell ID; 21; Q; 8154 
+[2025-08-25 09:18:35]  Cell ID; 22; Q; 8200 
+[2025-08-25 09:18:35]  Cell ID; 23; Q; 8200 
+[2025-08-25 09:18:35]  Cell ID; 24; Q; 8200 
+[2025-08-25 09:23:38]  INFO 1553: Initializing devices ...
+[2025-08-25 09:23:39]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:23:39]  INFO MATH: Initializing devices ...
+[2025-08-25 09:23:39]  INFO MATH: Starting devices ...
+[2025-08-25 09:23:39]  INFO MATH: Devices running
+[2025-08-25 09:23:39]  INFO MATH: State INITIALIZED
+[2025-08-25 09:23:41]  INFO 1553: Initializing devices ...
+[2025-08-25 09:23:41]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:23:41]  INFO MATH: Initializing devices ...
+[2025-08-25 09:23:41]  ERROR MATH: Mail Boxes Interrupts not initialized correctly
+[2025-08-25 09:23:41]  ERROR MATH: Devices not initialized correctly
+[2025-08-25 09:23:42]  INFO 1553: Initialized devices. Checking HOLT ready ...
+[2025-08-25 09:23:42]  INFO 1553: Configuring HOLT ...
+[2025-08-25 09:23:42]  INFO 1553: RT Odd Parity  1
+[2025-08-25 09:23:42]  INFO 1553: RT Address  3
+[2025-08-25 09:23:42]  INFO 1553: Starting devices ...
+[2025-08-25 09:23:42]  INFO 1553: Devices running
+[2025-08-25 09:23:42]  INFO 1553: State INITIALIZED
+[2025-08-25 09:23:44]  INFO MONITORING: Devices initialized correctly
+[2025-08-25 09:23:44]  INFO MONITORING: Starting devices ...
+[2025-08-25 09:23:44]  INFO MONITORING: Devices running
+[2025-08-25 09:23:44]  INFO MONITORING: State INITIALIZED
+[2025-08-25 09:23:45]  INFO MONITORING: Restoring General data ...
+[2025-08-25 09:23:45]  INFO MONITORING: Inhibit Cells; 0
+[2025-08-25 09:23:45]  INFO MONITORING: Restoring Battery ...
+[2025-08-25 09:23:45]  SOC (%) ;  50.000;SOH C (%) ;  88.400;SOH R (%) ;  53.600
+[2025-08-25 09:23:45]  INFO MONITORING: Restoring Cells ...
+[2025-08-25 09:23:45]  Cell ID ; 1;SOC (%) ;  49.200;SOH C (%) ;  92.400;SOH R (%) ;  63.200
+[2025-08-25 09:23:45]  Cell ID ; 2;SOC (%) ;  49.200;SOH C (%) ;  86.400;SOH R (%) ;  57.200
+[2025-08-25 09:23:45]  Cell ID ; 3;SOC (%) ;  49.200;SOH C (%) ;  86.400;SOH R (%) ;  65.200
+[2025-08-25 09:23:45]  Cell ID ; 4;SOC (%) ;  49.599;SOH C (%) ;  84.000;SOH R (%) ;  62.800
+[2025-08-25 09:23:45]  Cell ID ; 5;SOC (%) ;  50.400;SOH C (%) ;  86.400;SOH R (%) ;  54.400
+[2025-08-25 09:23:45]  Cell ID ; 6;SOC (%) ;  50.800;SOH C (%) ;  86.400;SOH R (%) ;  54.400
+[2025-08-25 09:23:45]  Cell ID ; 7;SOC (%) ;  50.800;SOH C (%) ;  86.400;SOH R (%) ;  54.400
+[2025-08-25 09:23:45]  Cell ID ; 8;SOC (%) ;  51.200;SOH C (%) ;  92.400;SOH R (%) ;  65.200
+[2025-08-25 09:23:45]  Cell ID ; 9;SOC (%) ;  49.200;SOH C (%) ;  85.599;SOH R (%) ;  57.200
+[2025-08-25 09:23:45]  Cell ID ; 10;SOC (%) ;  48.799;SOH C (%) ;  83.600;SOH R (%) ;  51.200
+[2025-08-25 09:23:45]  Cell ID ; 11;SOC (%) ;  49.200;SOH C (%) ;  97.199;SOH R (%) ;  56.800
+[2025-08-25 09:23:45]  Cell ID ; 12;SOC (%) ;  50.000;SOH C (%) ;  86.000;SOH R (%) ;  56.000
+[2025-08-25 09:23:45]  Cell ID ; 13;SOC (%) ;  50.000;SOH C (%) ;  92.400;SOH R (%) ;  38.800
+[2025-08-25 09:23:45]  Cell ID ; 14;SOC (%) ;  50.800;SOH C (%) ;  92.400;SOH R (%) ;  53.600
+[2025-08-25 09:23:45]  Cell ID ; 15;SOC (%) ;  50.400;SOH C (%) ;  92.400;SOH R (%) ;  41.600
+[2025-08-25 09:23:45]  Cell ID ; 16;SOC (%) ;  51.200;SOH C (%) ;  92.400;SOH R (%) ;  57.200
+[2025-08-25 09:23:45]  Cell ID ; 17;SOC (%) ;  49.200;SOH C (%) ;  86.400;SOH R (%) ;  51.200
+[2025-08-25 09:23:45]  Cell ID ; 18;SOC (%) ;  49.200;SOH C (%) ;  86.400;SOH R (%) ;  46.000
+[2025-08-25 09:23:45]  Cell ID ; 19;SOC (%) ;  49.599;SOH C (%) ;  86.000;SOH R (%) ;  57.200
+[2025-08-25 09:23:45]  Cell ID ; 20;SOC (%) ;  50.000;SOH C (%) ;  92.400;SOH R (%) ;  51.200
+[2025-08-25 09:23:45]  Cell ID ; 21;SOC (%) ;  50.400;SOH C (%) ;  85.599;SOH R (%) ;  49.200
+[2025-08-25 09:23:45]  Cell ID ; 22;SOC (%) ;  50.400;SOH C (%) ;  86.400;SOH R (%) ;  40.400
+[2025-08-25 09:23:45]  Cell ID ; 23;SOC (%) ;  50.800;SOH C (%) ;  83.600;SOH R (%) ;  47.200
+[2025-08-25 09:23:45]  Cell ID ; 24;SOC (%) ;  50.800;SOH C (%) ;  95.200;SOH R (%) ;  59.600
+[2025-08-25 09:23:45]  INFO MONITORING: Restoring Q ...
+[2025-08-25 09:23:45]  Cell ID; 1 ;Q ;  61464.000
+[2025-08-25 09:23:45]  Cell ID; 2 ;Q ;  61192.000
+[2025-08-25 09:23:45]  Cell ID; 3 ;Q ;  61197.000
+[2025-08-25 09:23:45]  Cell ID; 4 ;Q ;  61206.000
+[2025-08-25 09:23:45]  Cell ID; 5 ;Q ;  61203.000
+[2025-08-25 09:23:45]  Cell ID; 6 ;Q ;  61196.000
+[2025-08-25 09:23:45]  Cell ID; 7 ;Q ;  61195.000
+[2025-08-25 09:23:46]  Cell ID; 8 ;Q ;  61464.000
+[2025-08-25 09:23:46]  Cell ID; 9 ;Q ;  61185.000
+[2025-08-25 09:23:46]  Cell ID; 10 ;Q ;  61192.000
+[2025-08-25 09:23:46]  Cell ID; 11 ;Q ;  61468.000
+[2025-08-25 09:23:46]  Cell ID; 12 ;Q ;  61194.000
+[2025-08-25 09:23:46]  Cell ID; 13 ;Q ;  61462.000
+[2025-08-25 09:23:46]  Cell ID; 14 ;Q ;  61469.000
+[2025-08-25 09:23:46]  Cell ID; 15 ;Q ;  61460.000
+[2025-08-25 09:23:46]  Cell ID; 16 ;Q ;  61472.000
+[2025-08-25 09:23:46]  Cell ID; 17 ;Q ;  61185.000
+[2025-08-25 09:23:46]  Cell ID; 18 ;Q ;  61192.000
+[2025-08-25 09:23:46]  Cell ID; 19 ;Q ;  61197.000
+[2025-08-25 09:23:46]  Cell ID; 20 ;Q ;  61472.000
+[2025-08-25 09:23:46]  Cell ID; 21 ;Q ;  61198.000
+[2025-08-25 09:23:46]  Cell ID; 22 ;Q ;  61206.000
+[2025-08-25 09:23:46]  Cell ID; 23 ;Q ;  61192.000
+[2025-08-25 09:23:46]  Cell ID; 24 ;Q ;  61468.000
+[2025-08-25 09:23:46]  INFO MONITORING: Restoring Cell Parameters ...
+[2025-08-25 09:23:46]  Cell ID; 1;R0 (mOhm) ;  63.170;R (mOhm) ;  36.880;C (mF) ;  333.333
+[2025-08-25 09:23:46]  Cell ID; 2;R0 (mOhm) ;  65.090;R (mOhm) ;  35.790;C (mF) ;  366.666
+[2025-08-25 09:23:46]  Cell ID; 3;R0 (mOhm) ;  63.229;R (mOhm) ;  34.520;C (mF) ;  366.666
+[2025-08-25 09:23:46]  Cell ID; 4;R0 (mOhm) ;  65.029;R (mOhm) ;  34.060;C (mF) ;  366.666
+[2025-08-25 09:23:46]  Cell ID; 5;R0 (mOhm) ;  65.940;R (mOhm) ;  36.909;C (mF) ;  333.333
+[2025-08-25 09:23:46]  Cell ID; 6;R0 (mOhm) ;  64.120;R (mOhm) ;  36.850;C (mF) ;  366.666
+[2025-08-25 09:23:46]  Cell ID; 7;R0 (mOhm) ;  65.599;R (mOhm) ;  35.220;C (mF) ;  366.666
+[2025-08-25 09:23:46]  Cell ID; 8;R0 (mOhm) ;  64.129;R (mOhm) ;  33.639;C (mF) ;  366.666
+[2025-08-25 09:23:46]  Cell ID; 9;R0 (mOhm) ;  63.569;R (mOhm) ;  35.100;C (mF) ;  366.666
+[2025-08-25 09:23:46]  Cell ID; 10;R0 (mOhm) ;  62.159;R (mOhm) ;  37.560;C (mF) ;  366.666
+[2025-08-25 09:23:46]  Cell ID; 11;R0 (mOhm) ;  61.870;R (mOhm) ;  35.930;C (mF) ;  366.666
+[2025-08-25 09:23:46]  Cell ID; 12;R0 (mOhm) ;  62.350;R (mOhm) ;  37.509;C (mF) ;  366.666
+[2025-08-25 09:23:46]  Cell ID; 13;R0 (mOhm) ;  69.489;R (mOhm) ;  37.990;C (mF) ;  366.666
+[2025-08-25 09:23:46]  Cell ID; 14;R0 (mOhm) ;  63.740;R (mOhm) ;  33.440;C (mF) ;  366.666
+[2025-08-25 09:23:46]  Cell ID; 15;R0 (mOhm) ;  66.730;R (mOhm) ;  36.319;C (mF) ;  366.666
+[2025-08-25 09:23:46]  Cell ID; 16;R0 (mOhm) ;  64.580;R (mOhm) ;  33.810;C (mF) ;  366.666
+[2025-08-25 09:23:46]  Cell ID; 17;R0 (mOhm) ;  65.260;R (mOhm) ;  35.360;C (mF) ;  366.666
+[2025-08-25 09:23:46]  Cell ID; 18;R0 (mOhm) ;  66.050;R (mOhm) ;  37.029;C (mF) ;  333.333
+[2025-08-25 09:23:46]  Cell ID; 19;R0 (mOhm) ;  63.170;R (mOhm) ;  33.810;C (mF) ;  333.333
+[2025-08-25 09:23:46]  Cell ID; 20;R0 (mOhm) ;  66.330;R (mOhm) ;  35.130;C (mF) ;  366.666
+[2025-08-25 09:23:46]  Cell ID; 21;R0 (mOhm) ;  62.930;R (mOhm) ;  37.840;C (mF) ;  366.666
+[2025-08-25 09:23:46]  Cell ID; 22;R0 (mOhm) ;  66.610;R (mOhm) ;  37.530;C (mF) ;  333.333
+[2025-08-25 09:23:46]  Cell ID; 23;R0 (mOhm) ;  67.169;R (mOhm) ;  34.260;C (mF) ;  366.666
+[2025-08-25 09:23:46]  Cell ID; 24;R0 (mOhm) ;  64.860;R (mOhm) ;  33.639;C (mF) ;  366.666
+[2025-08-25 09:23:46]  INFO MONITORING: Write Q on SRAM
+[2025-08-25 09:23:46]  Cell ID; 1; Q; 8193 
+[2025-08-25 09:23:46]  Cell ID; 2; Q; 8196 
+[2025-08-25 09:23:46]  Cell ID; 3; Q; 8188 
+[2025-08-25 09:23:46]  Cell ID; 4; Q; 8199 
+[2025-08-25 09:23:46]  Cell ID; 5; Q; 8185 
+[2025-08-25 09:23:46]  Cell ID; 6; Q; 8169 
+[2025-08-25 09:23:46]  Cell ID; 7; Q; 8200 
+[2025-08-25 09:23:46]  Cell ID; 8; Q; 7850 
+[2025-08-25 09:23:46]  Cell ID; 9; Q; 8143 
+[2025-08-25 09:23:46]  Cell ID; 10; Q; 8175 
+[2025-08-25 09:23:46]  Cell ID; 11; Q; 8200 
+[2025-08-25 09:23:46]  Cell ID; 12; Q; 8148 
+[2025-08-25 09:23:46]  Cell ID; 13; Q; 8134 
+[2025-08-25 09:23:46]  Cell ID; 14; Q; 8194 
+[2025-08-25 09:23:46]  Cell ID; 15; Q; 8200 
+[2025-08-25 09:23:46]  Cell ID; 16; Q; 8191 
+[2025-08-25 09:23:46]  Cell ID; 17; Q; 8024 
+[2025-08-25 09:23:46]  Cell ID; 18; Q; 8154 
+[2025-08-25 09:23:46]  Cell ID; 19; Q; 8182 
+[2025-08-25 09:23:46]  Cell ID; 20; Q; 8156 
+[2025-08-25 09:23:46]  Cell ID; 21; Q; 8154 
+[2025-08-25 09:23:46]  Cell ID; 22; Q; 8200 
+[2025-08-25 09:23:46]  Cell ID; 23; Q; 8200 
+[2025-08-25 09:23:46]  Cell ID; 24; Q; 8200 
+[2025-08-25 09:26:05]  INFO 1553: Initializing devices ...
+[2025-08-25 09:26:05]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:26:05]  INFO MATH: Initializing devices ...
+[2025-08-25 09:26:05]  INFO MATH: Starting devices ...
+[2025-08-25 09:26:05]  INFO MATH: Devices running
+[2025-08-25 09:26:05]  INFO MATH: State INITIALIZED
+[2025-08-25 09:26:08]  INFO 1553: Initializing devices ...
+[2025-08-25 09:26:08]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:26:08]  INFO MATH: Initializing devices ...
+[2025-08-25 09:26:08]  ERROR MATH: Mail Boxes Interrupts not initialized correctly
+[2025-08-25 09:26:08]  ERROR MATH: Devices not initialized correctly
+[2025-08-25 09:26:09]  INFO 1553: Initialized devices. Checking HOLT ready ...
+[2025-08-25 09:26:09]  INFO 1553: Configuring HOLT ...
+[2025-08-25 09:26:09]  INFO 1553: RT Odd Parity  1
+[2025-08-25 09:26:09]  INFO 1553: RT Address  3
+[2025-08-25 09:26:09]  INFO 1553: Starting devices ...
+[2025-08-25 09:26:09]  INFO 1553: Devices running
+[2025-08-25 09:26:09]  INFO 1553: State INITIALIZED
+[2025-08-25 09:26:11]  INFO MONITORING: Devices initialized correctly
+[2025-08-25 09:26:11]  INFO MONITORING: Starting devices ...
+[2025-08-25 09:26:11]  INFO MONITORING: Devices running
+[2025-08-25 09:26:11]  INFO MONITORING: State INITIALIZED
+[2025-08-25 09:26:12]  INFO MONITORING: Restoring General data ...
+[2025-08-25 09:26:12]  INFO MONITORING: Inhibit Cells; 0
+[2025-08-25 09:26:12]  INFO MONITORING: Restoring Battery ...
+[2025-08-25 09:26:12]  SOC (%) ;  50.000;SOH C (%) ;  88.400;SOH R (%) ;  53.600
+[2025-08-25 09:26:12]  INFO MONITORING: Restoring Cells ...
+[2025-08-25 09:26:12]  Cell ID ; 1;SOC (%) ;  49.200;SOH C (%) ;  92.400;SOH R (%) ;  63.200
+[2025-08-25 09:26:12]  Cell ID ; 2;SOC (%) ;  49.200;SOH C (%) ;  86.400;SOH R (%) ;  57.200
+[2025-08-25 09:26:12]  Cell ID ; 3;SOC (%) ;  49.200;SOH C (%) ;  86.400;SOH R (%) ;  65.200
+[2025-08-25 09:26:12]  Cell ID ; 4;SOC (%) ;  49.599;SOH C (%) ;  84.000;SOH R (%) ;  62.800
+[2025-08-25 09:26:12]  Cell ID ; 5;SOC (%) ;  50.400;SOH C (%) ;  86.400;SOH R (%) ;  54.400
+[2025-08-25 09:26:12]  Cell ID ; 6;SOC (%) ;  50.800;SOH C (%) ;  86.400;SOH R (%) ;  54.400
+[2025-08-25 09:26:12]  Cell ID ; 7;SOC (%) ;  50.800;SOH C (%) ;  86.400;SOH R (%) ;  54.400
+[2025-08-25 09:26:12]  Cell ID ; 8;SOC (%) ;  51.200;SOH C (%) ;  92.400;SOH R (%) ;  65.200
+[2025-08-25 09:26:12]  Cell ID ; 9;SOC (%) ;  49.200;SOH C (%) ;  85.599;SOH R (%) ;  57.200
+[2025-08-25 09:26:12]  Cell ID ; 10;SOC (%) ;  48.799;SOH C (%) ;  83.600;SOH R (%) ;  51.200
+[2025-08-25 09:26:12]  Cell ID ; 11;SOC (%) ;  49.200;SOH C (%) ;  97.199;SOH R (%) ;  56.800
+[2025-08-25 09:26:12]  Cell ID ; 12;SOC (%) ;  50.000;SOH C (%) ;  86.000;SOH R (%) ;  56.000
+[2025-08-25 09:26:12]  Cell ID ; 13;SOC (%) ;  50.000;SOH C (%) ;  92.400;SOH R (%) ;  38.800
+[2025-08-25 09:26:12]  Cell ID ; 14;SOC (%) ;  50.800;SOH C (%) ;  92.400;SOH R (%) ;  53.600
+[2025-08-25 09:26:12]  Cell ID ; 15;SOC (%) ;  50.400;SOH C (%) ;  92.400;SOH R (%) ;  41.600
+[2025-08-25 09:26:12]  Cell ID ; 16;SOC (%) ;  51.200;SOH C (%) ;  92.400;SOH R (%) ;  57.200
+[2025-08-25 09:26:12]  Cell ID ; 17;SOC (%) ;  49.200;SOH C (%) ;  86.400;SOH R (%) ;  51.200
+[2025-08-25 09:26:12]  Cell ID ; 18;SOC (%) ;  49.200;SOH C (%) ;  86.400;SOH R (%) ;  46.000
+[2025-08-25 09:26:12]  Cell ID ; 19;SOC (%) ;  49.599;SOH C (%) ;  86.000;SOH R (%) ;  57.200
+[2025-08-25 09:26:12]  Cell ID ; 20;SOC (%) ;  50.000;SOH C (%) ;  92.400;SOH R (%) ;  51.200
+[2025-08-25 09:26:12]  Cell ID ; 21;SOC (%) ;  50.400;SOH C (%) ;  85.599;SOH R (%) ;  49.200
+[2025-08-25 09:26:12]  Cell ID ; 22;SOC (%) ;  50.400;SOH C (%) ;  86.400;SOH R (%) ;  40.400
+[2025-08-25 09:26:12]  Cell ID ; 23;SOC (%) ;  50.800;SOH C (%) ;  83.600;SOH R (%) ;  47.200
+[2025-08-25 09:26:12]  Cell ID ; 24;SOC (%) ;  50.800;SOH C (%) ;  95.200;SOH R (%) ;  59.600
+[2025-08-25 09:26:12]  INFO MONITORING: Restoring Q ...
+[2025-08-25 09:26:12]  Cell ID; 1 ;Q ;  61464.000
+[2025-08-25 09:26:12]  Cell ID; 2 ;Q ;  61192.000
+[2025-08-25 09:26:12]  Cell ID; 3 ;Q ;  61197.000
+[2025-08-25 09:26:12]  Cell ID; 4 ;Q ;  61206.000
+[2025-08-25 09:26:12]  Cell ID; 5 ;Q ;  61203.000
+[2025-08-25 09:26:12]  Cell ID; 6 ;Q ;  61196.000
+[2025-08-25 09:26:12]  Cell ID; 7 ;Q ;  61195.000
+[2025-08-25 09:26:12]  Cell ID; 8 ;Q ;  61464.000
+[2025-08-25 09:26:12]  Cell ID; 9 ;Q ;  61185.000
+[2025-08-25 09:26:12]  Cell ID; 10 ;Q ;  61192.000
+[2025-08-25 09:26:12]  Cell ID; 11 ;Q ;  61468.000
+[2025-08-25 09:26:12]  Cell ID; 12 ;Q ;  61194.000
+[2025-08-25 09:26:12]  Cell ID; 13 ;Q ;  61462.000
+[2025-08-25 09:26:12]  Cell ID; 14 ;Q ;  61469.000
+[2025-08-25 09:26:12]  Cell ID; 15 ;Q ;  61460.000
+[2025-08-25 09:26:12]  Cell ID; 16 ;Q ;  61472.000
+[2025-08-25 09:26:12]  Cell ID; 17 ;Q ;  61185.000
+[2025-08-25 09:26:12]  Cell ID; 18 ;Q ;  61192.000
+[2025-08-25 09:26:12]  Cell ID; 19 ;Q ;  61197.000
+[2025-08-25 09:26:12]  Cell ID; 20 ;Q ;  61472.000
+[2025-08-25 09:26:12]  Cell ID; 21 ;Q ;  61198.000
+[2025-08-25 09:26:12]  Cell ID; 22 ;Q ;  61206.000
+[2025-08-25 09:26:12]  Cell ID; 23 ;Q ;  61192.000
+[2025-08-25 09:26:12]  Cell ID; 24 ;Q ;  61468.000
+[2025-08-25 09:26:12]  INFO MONITORING: Restoring Cell Parameters ...
+[2025-08-25 09:26:12]  Cell ID; 1;R0 (mOhm) ;  63.170;R (mOhm) ;  36.880;C (mF) ;  333.333
+[2025-08-25 09:26:12]  Cell ID; 2;R0 (mOhm) ;  65.090;R (mOhm) ;  35.790;C (mF) ;  366.666
+[2025-08-25 09:26:12]  Cell ID; 3;R0 (mOhm) ;  63.229;R (mOhm) ;  34.520;C (mF) ;  366.666
+[2025-08-25 09:26:12]  Cell ID; 4;R0 (mOhm) ;  65.029;R (mOhm) ;  34.060;C (mF) ;  366.666
+[2025-08-25 09:26:12]  Cell ID; 5;R0 (mOhm) ;  65.940;R (mOhm) ;  36.909;C (mF) ;  333.333
+[2025-08-25 09:26:12]  Cell ID; 6;R0 (mOhm) ;  64.120;R (mOhm) ;  36.850;C (mF) ;  366.666
+[2025-08-25 09:26:12]  Cell ID; 7;R0 (mOhm) ;  65.599;R (mOhm) ;  35.220;C (mF) ;  366.666
+[2025-08-25 09:26:12]  Cell ID; 8;R0 (mOhm) ;  64.129;R (mOhm) ;  33.639;C (mF) ;  366.666
+[2025-08-25 09:26:12]  Cell ID; 9;R0 (mOhm) ;  63.569;R (mOhm) ;  35.100;C (mF) ;  366.666
+[2025-08-25 09:26:12]  Cell ID; 10;R0 (mOhm) ;  62.159;R (mOhm) ;  37.560;C (mF) ;  366.666
+[2025-08-25 09:26:12]  Cell ID; 11;R0 (mOhm) ;  61.870;R (mOhm) ;  35.930;C (mF) ;  366.666
+[2025-08-25 09:26:12]  Cell ID; 12;R0 (mOhm) ;  62.350;R (mOhm) ;  37.509;C (mF) ;  366.666
+[2025-08-25 09:26:12]  Cell ID; 13;R0 (mOhm) ;  69.489;R (mOhm) ;  37.990;C (mF) ;  366.666
+[2025-08-25 09:26:12]  Cell ID; 14;R0 (mOhm) ;  63.740;R (mOhm) ;  33.440;C (mF) ;  366.666
+[2025-08-25 09:26:12]  Cell ID; 15;R0 (mOhm) ;  66.730;R (mOhm) ;  36.319;C (mF) ;  366.666
+[2025-08-25 09:26:12]  Cell ID; 16;R0 (mOhm) ;  64.580;R (mOhm) ;  33.810;C (mF) ;  366.666
+[2025-08-25 09:26:12]  Cell ID; 17;R0 (mOhm) ;  65.260;R (mOhm) ;  35.360;C (mF) ;  366.666
+[2025-08-25 09:26:12]  Cell ID; 18;R0 (mOhm) ;  66.050;R (mOhm) ;  37.029;C (mF) ;  333.333
+[2025-08-25 09:26:12]  Cell ID; 19;R0 (mOhm) ;  63.170;R (mOhm) ;  33.810;C (mF) ;  333.333
+[2025-08-25 09:26:12]  Cell ID; 20;R0 (mOhm) ;  66.330;R (mOhm) ;  35.130;C (mF) ;  366.666
+[2025-08-25 09:26:12]  Cell ID; 21;R0 (mOhm) ;  62.930;R (mOhm) ;  37.840;C (mF) ;  366.666
+[2025-08-25 09:26:12]  Cell ID; 22;R0 (mOhm) ;  66.610;R (mOhm) ;  37.530;C (mF) ;  333.333
+[2025-08-25 09:26:12]  Cell ID; 23;R0 (mOhm) ;  67.169;R (mOhm) ;  34.260;C (mF) ;  366.666
+[2025-08-25 09:26:12]  Cell ID; 24;R0 (mOhm) ;  64.860;R (mOhm) ;  33.639;C (mF) ;  366.666
+[2025-08-25 09:26:32]  INFO 1553: Initializing devices ...
+[2025-08-25 09:26:32]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:26:32]  INFO MATH: Initializing devices ...
+[2025-08-25 09:26:32]  INFO MATH: Starting devices ...
+[2025-08-25 09:26:32]  INFO MATH: Devices running
+[2025-08-25 09:26:32]  INFO MATH: State INITIALIZED
+[2025-08-25 09:26:33]  INFO 1553: Initialized devices. Checking HOLT ready ...
+[2025-08-25 09:26:33]  INFO 1553: Configuring HOLT ...
+[2025-08-25 09:26:33]  INFO 1553: RT Odd Parity  1
+[2025-08-25 09:26:33]  INFO 1553: RT Address  3
+[2025-08-25 09:26:33]  INFO 1553: Starting devices ...
+[2025-08-25 09:26:33]  INFO 1553: Devices running
+[2025-08-25 09:26:33]  INFO 1553: State INITIALIZED
+[2025-08-25 09:26:35]  INFO MONITORING: Devices initialized correctly
+[2025-08-25 09:26:35]  INFO MONITORING: Starting devices ...
+[2025-08-25 09:26:35]  INFO MONITORING: Devices running
+[2025-08-25 09:26:35]  INFO MONITORING: State INITIALIZED
+[2025-08-25 09:26:38]  INFO MONITORING: Restoring General data ...
+[2025-08-25 09:26:38]  INFO MONITORING: Inhibit Cells; 0
+[2025-08-25 09:26:38]  INFO MONITORING: Restoring Battery ...
+[2025-08-25 09:26:38]  SOC (%) ;  50.000;SOH C (%) ;  88.400;SOH R (%) ;  53.600
+[2025-08-25 09:26:38]  INFO MONITORING: Restoring Cells ...
+[2025-08-25 09:26:38]  Cell ID ; 1;SOC (%) ;  49.200;SOH C (%) ;  92.400;SOH R (%) ;  63.200
+[2025-08-25 09:26:38]  Cell ID ; 2;SOC (%) ;  49.200;SOH C (%) ;  86.400;SOH R (%) ;  57.200
+[2025-08-25 09:26:38]  Cell ID ; 3;SOC (%) ;  49.200;SOH C (%) ;  86.400;SOH R (%) ;  65.200
+[2025-08-25 09:26:38]  Cell ID ; 4;SOC (%) ;  49.599;SOH C (%) ;  84.000;SOH R (%) ;  62.800
+[2025-08-25 09:26:38]  Cell ID ; 5;SOC (%) ;  50.400;SOH C (%) ;  86.400;SOH R (%) ;  54.400
+[2025-08-25 09:26:38]  Cell ID ; 6;SOC (%) ;  50.800;SOH C (%) ;  86.400;SOH R (%) ;  54.400
+[2025-08-25 09:26:38]  Cell ID ; 7;SOC (%) ;  50.800;SOH C (%) ;  86.400;SOH R (%) ;  54.400
+[2025-08-25 09:26:38]  Cell ID ; 8;SOC (%) ;  51.200;SOH C (%) ;  92.400;SOH R (%) ;  65.200
+[2025-08-25 09:26:38]  Cell ID ; 9;SOC (%) ;  49.200;SOH C (%) ;  85.599;SOH R (%) ;  57.200
+[2025-08-25 09:26:38]  Cell ID ; 10;SOC (%) ;  48.799;SOH C (%) ;  83.600;SOH R (%) ;  51.200
+[2025-08-25 09:26:38]  Cell ID ; 11;SOC (%) ;  49.200;SOH C (%) ;  97.199;SOH R (%) ;  56.800
+[2025-08-25 09:26:38]  Cell ID ; 12;SOC (%) ;  50.000;SOH C (%) ;  86.000;SOH R (%) ;  56.000
+[2025-08-25 09:26:38]  Cell ID ; 13;SOC (%) ;  50.000;SOH C (%) ;  92.400;SOH R (%) ;  38.800
+[2025-08-25 09:26:38]  Cell ID ; 14;SOC (%) ;  50.800;SOH C (%) ;  92.400;SOH R (%) ;  53.600
+[2025-08-25 09:26:38]  Cell ID ; 15;SOC (%) ;  50.400;SOH C (%) ;  92.400;SOH R (%) ;  41.600
+[2025-08-25 09:26:38]  Cell ID ; 16;SOC (%) ;  51.200;SOH C (%) ;  92.400;SOH R (%) ;  57.200
+[2025-08-25 09:26:38]  Cell ID ; 17;SOC (%) ;  49.200;SOH C (%) ;  86.400;SOH R (%) ;  51.200
+[2025-08-25 09:26:38]  Cell ID ; 18;SOC (%) ;  49.200;SOH C (%) ;  86.400;SOH R (%) ;  46.000
+[2025-08-25 09:26:38]  Cell ID ; 19;SOC (%) ;  49.599;SOH C (%) ;  86.000;SOH R (%) ;  57.200
+[2025-08-25 09:26:38]  Cell ID ; 20;SOC (%) ;  50.000;SOH C (%) ;  92.400;SOH R (%) ;  51.200
+[2025-08-25 09:26:38]  Cell ID ; 21;SOC (%) ;  50.400;SOH C (%) ;  85.599;SOH R (%) ;  49.200
+[2025-08-25 09:26:38]  Cell ID ; 22;SOC (%) ;  50.400;SOH C (%) ;  86.400;SOH R (%) ;  40.400
+[2025-08-25 09:26:38]  Cell ID ; 23;SOC (%) ;  50.800;SOH C (%) ;  83.600;SOH R (%) ;  47.200
+[2025-08-25 09:26:38]  Cell ID ; 24;SOC (%) ;  50.800;SOH C (%) ;  95.200;SOH R (%) ;  59.600
+[2025-08-25 09:26:38]  INFO MONITORING: Restoring Q ...
+[2025-08-25 09:26:38]  Cell ID; 1 ;Q ;  61464.000
+[2025-08-25 09:26:38]  Cell ID; 2 ;Q ;  61192.000
+[2025-08-25 09:26:38]  Cell ID; 3 ;Q ;  61197.000
+[2025-08-25 09:26:38]  Cell ID; 4 ;Q ;  61206.000
+[2025-08-25 09:26:38]  Cell ID; 5 ;Q ;  61203.000
+[2025-08-25 09:26:38]  Cell ID; 6 ;Q ;  61196.000
+[2025-08-25 09:26:38]  Cell ID; 7 ;Q ;  61195.000
+[2025-08-25 09:26:38]  Cell ID; 8 ;Q ;  61464.000
+[2025-08-25 09:26:38]  Cell ID; 9 ;Q ;  61185.000
+[2025-08-25 09:26:38]  Cell ID; 10 ;Q ;  61192.000
+[2025-08-25 09:26:38]  Cell ID; 11 ;Q ;  61468.000
+[2025-08-25 09:26:38]  Cell ID; 12 ;Q ;  61194.000
+[2025-08-25 09:26:38]  Cell ID; 13 ;Q ;  61462.000
+[2025-08-25 09:26:38]  Cell ID; 14 ;Q ;  61469.000
+[2025-08-25 09:26:38]  Cell ID; 15 ;Q ;  61460.000
+[2025-08-25 09:26:38]  Cell ID; 16 ;Q ;  61472.000
+[2025-08-25 09:26:38]  Cell ID; 17 ;Q ;  61185.000
+[2025-08-25 09:26:38]  Cell ID; 18 ;Q ;  61192.000
+[2025-08-25 09:26:38]  Cell ID; 19 ;Q ;  61197.000
+[2025-08-25 09:26:38]  Cell ID; 20 ;Q ;  61472.000
+[2025-08-25 09:26:38]  Cell ID; 21 ;Q ;  61198.000
+[2025-08-25 09:26:38]  Cell ID; 22 ;Q ;  61206.000
+[2025-08-25 09:26:38]  Cell ID; 23 ;Q ;  61192.000
+[2025-08-25 09:26:38]  Cell ID; 24 ;Q ;  61468.000
+[2025-08-25 09:26:38]  INFO MONITORING: Restoring Cell Parameters ...
+[2025-08-25 09:26:38]  Cell ID; 1;R0 (mOhm) ;  63.170;R (mOhm) ;  36.880;C (mF) ;  333.333
+[2025-08-25 09:26:38]  Cell ID; 2;R0 (mOhm) ;  65.090;R (mOhm) ;  35.790;C (mF) ;  366.666
+[2025-08-25 09:26:38]  Cell ID; 3;R0 (mOhm) ;  63.229;R (mOhm) ;  34.520;C (mF) ;  366.666
+[2025-08-25 09:26:38]  Cell ID; 4;R0 (mOhm) ;  65.029;R (mOhm) ;  34.060;C (mF) ;  366.666
+[2025-08-25 09:26:38]  Cell ID; 5;R0 (mOhm) ;  65.940;R (mOhm) ;  36.909;C (mF) ;  333.333
+[2025-08-25 09:26:39]  Cell ID; 6;R0 (mOhm) ;  64.120;R (mOhm) ;  36.850;C (mF) ;  366.666
+[2025-08-25 09:26:39]  Cell ID; 7;R0 (mOhm) ;  65.599;R (mOhm) ;  35.220;C (mF) ;  366.666
+[2025-08-25 09:26:39]  Cell ID; 8;R0 (mOhm) ;  64.129;R (mOhm) ;  33.639;C (mF) ;  366.666
+[2025-08-25 09:26:39]  Cell ID; 9;R0 (mOhm) ;  63.569;R (mOhm) ;  35.100;C (mF) ;  366.666
+[2025-08-25 09:26:39]  Cell ID; 10;R0 (mOhm) ;  62.159;R (mOhm) ;  37.560;C (mF) ;  366.666
+[2025-08-25 09:26:39]  Cell ID; 11;R0 (mOhm) ;  61.870;R (mOhm) ;  35.930;C (mF) ;  366.666
+[2025-08-25 09:26:39]  Cell ID; 12;R0 (mOhm) ;  62.350;R (mOhm) ;  37.509;C (mF) ;  366.666
+[2025-08-25 09:26:39]  Cell ID; 13;R0 (mOhm) ;  69.489;R (mOhm) ;  37.990;C (mF) ;  366.666
+[2025-08-25 09:26:39]  Cell ID; 14;R0 (mOhm) ;  63.740;R (mOhm) ;  33.440;C (mF) ;  366.666
+[2025-08-25 09:26:39]  Cell ID; 15;R0 (mOhm) ;  66.730;R (mOhm) ;  36.319;C (mF) ;  366.666
+[2025-08-25 09:26:39]  Cell ID; 16;R0 (mOhm) ;  64.580;R (mOhm) ;  33.810;C (mF) ;  366.666
+[2025-08-25 09:26:39]  Cell ID; 17;R0 (mOhm) ;  65.260;R (mOhm) ;  35.360;C (mF) ;  366.666
+[2025-08-25 09:26:39]  Cell ID; 18;R0 (mOhm) ;  66.050;R (mOhm) ;  37.029;C (mF) ;  333.333
+[2025-08-25 09:26:39]  Cell ID; 19;R0 (mOhm) ;  63.170;R (mOhm) ;  33.810;C (mF) ;  333.333
+[2025-08-25 09:26:39]  Cell ID; 20;R0 (mOhm) ;  66.330;R (mOhm) ;  35.130;C (mF) ;  366.666
+[2025-08-25 09:26:39]  Cell ID; 21;R0 (mOhm) ;  62.930;R (mOhm) ;  37.840;C (mF) ;  366.666
+[2025-08-25 09:26:39]  Cell ID; 22;R0 (mOhm) ;  66.610;R (mOhm) ;  37.530;C (mF) ;  333.333
+[2025-08-25 09:26:39]  Cell ID; 23;R0 (mOhm) ;  67.169;R (mOhm) ;  34.260;C (mF) ;  366.666
+[2025-08-25 09:26:39]  Cell ID; 24;R0 (mOhm) ;  64.860;R (mOhm) ;  33.639;C (mF) ;  366.666
+[2025-08-25 09:26:39]  INFO MONITORING: Sending I2C command to LAUNCH SDADCs
+[2025-08-25 09:26:39]  INFO MONITORING: SDADC RUNNING
+[2025-08-25 09:26:39]  INFO MONITORING: PEUs RUNNING
+[2025-08-25 09:26:39]  INFO MONITORING: State RUNNING
+[2025-08-25 09:26:39]  INFO 1553: State RUNNING
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  1;Temperature (C); 42.303
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  2;Temperature (C); 42.549
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  3;Temperature (C); 42.380
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  4;Temperature (C); 42.536
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  5;Temperature (C); 42.632
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  6;Temperature (C); 42.823
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  7;Temperature (C); 42.753
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  8;Temperature (C); 42.852
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  9;Temperature (C); 42.352
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  10;Temperature (C); 42.343
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  11;Temperature (C); 42.143
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  12;Temperature (C); 42.158
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  13;Temperature (C); 42.001
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  14;Temperature (C); 42.049
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  15;Temperature (C); 41.990
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  16;Temperature (C); 41.909
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  17;Temperature (C); 42.490
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  18;Temperature (C); 42.701
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  19;Temperature (C); 42.713
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  20;Temperature (C); 42.830
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  21;Temperature (C); 42.415
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  22;Temperature (C); 42.632
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  23;Temperature (C); 42.526
+[2025-08-25 09:26:40]  WARN MONITORING: Cell Over-Temperature; Cell ID [1-24];  24;Temperature (C); 42.479
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 1;V_Cell(mV);  3404.000;Vt_Estim(mV);  3809.582;Recalibrated_SOC(%); -179.615;Initial_SOC(%); 48.439
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 2;V_Cell(mV);  3333.133;Vt_Estim(mV);  3809.463;Recalibrated_SOC(%); -219.449;Initial_SOC(%); 48.439
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 3;V_Cell(mV);  3371.466;Vt_Estim(mV);  3809.543;Recalibrated_SOC(%); -197.914;Initial_SOC(%); 48.439
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 4;V_Cell(mV);  3357.399;Vt_Estim(mV);  3810.206;Recalibrated_SOC(%); -205.800;Initial_SOC(%); 48.839
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 5;V_Cell(mV);  3516.066;Vt_Estim(mV);  3811.710;Recalibrated_SOC(%); -116.447;Initial_SOC(%); 49.669
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 6;V_Cell(mV);  3543.533;Vt_Estim(mV);  3812.395;Recalibrated_SOC(%); -100.935;Initial_SOC(%); 50.100
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 7;V_Cell(mV);  3583.066;Vt_Estim(mV);  3812.424;Recalibrated_SOC(%); -78.679;Initial_SOC(%); 50.100
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 8;V_Cell(mV);  3612.266;Vt_Estim(mV);  3813.097;Recalibrated_SOC(%); -62.213;Initial_SOC(%); 50.500
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 9;V_Cell(mV);  3317.533;Vt_Estim(mV);  3808.938;Recalibrated_SOC(%); -228.263;Initial_SOC(%); 48.394
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 10;V_Cell(mV);  3267.066;Vt_Estim(mV);  3808.223;Recalibrated_SOC(%); -256.690;Initial_SOC(%); 47.994
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 11;V_Cell(mV);  3268.133;Vt_Estim(mV);  3808.988;Recalibrated_SOC(%); -256.124;Initial_SOC(%); 48.394
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 12;V_Cell(mV);  3520.333;Vt_Estim(mV);  3810.418;Recalibrated_SOC(%); -114.075;Initial_SOC(%); 49.194
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 13;V_Cell(mV);  3530.399;Vt_Estim(mV);  3810.386;Recalibrated_SOC(%); -108.376;Initial_SOC(%); 49.194
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 14;V_Cell(mV);  3599.266;Vt_Estim(mV);  3811.947;Recalibrated_SOC(%); -69.562;Initial_SOC(%); 50.100
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 15;V_Cell(mV);  3580.466;Vt_Estim(mV);  3811.170;Recalibrated_SOC(%); -80.162;Initial_SOC(%); 49.651
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 16;V_Cell(mV);  3636.533;Vt_Estim(mV);  3812.692;Recalibrated_SOC(%); -48.591;Initial_SOC(%); 50.500
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 17;V_Cell(mV);  3336.533;Vt_Estim(mV);  3809.251;Recalibrated_SOC(%); -217.607;Initial_SOC(%); 48.426
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 18;V_Cell(mV);  3315.133;Vt_Estim(mV);  3809.178;Recalibrated_SOC(%); -229.613;Initial_SOC(%); 48.426
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 19;V_Cell(mV);  3265.466;Vt_Estim(mV);  3809.885;Recalibrated_SOC(%); -257.590;Initial_SOC(%); 48.826
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 20;V_Cell(mV);  3512.266;Vt_Estim(mV);  3810.581;Recalibrated_SOC(%); -118.565;Initial_SOC(%); 49.226
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 21;V_Cell(mV);  3501.066;Vt_Estim(mV);  3811.406;Recalibrated_SOC(%); -124.911;Initial_SOC(%); 49.664
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 22;V_Cell(mV);  3563.199;Vt_Estim(mV);  3811.335;Recalibrated_SOC(%); -89.862;Initial_SOC(%); 49.664
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 23;V_Cell(mV);  3599.666;Vt_Estim(mV);  3812.142;Recalibrated_SOC(%); -69.341;Initial_SOC(%); 50.099
+[2025-08-25 09:33:37]  INFO MONITORING: ******RECALIBRATION****
+[2025-08-25 09:33:37]  Cell_Id; 24;V_Cell(mV);  3627.933;Vt_Estim(mV);  3812.186;Recalibrated_SOC(%); -53.449;Initial_SOC(%); 50.099
+[2025-08-25 09:38:47]  INFO 1553: Initializing devices ...
+[2025-08-25 09:38:47]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:38:47]  INFO MATH: Initializing devices ...
+[2025-08-25 09:38:47]  INFO MATH: Starting devices ...
+[2025-08-25 09:38:47]  INFO MATH: Devices running
+[2025-08-25 09:38:47]  INFO MATH: State INITIALIZED
+[2025-08-25 09:38:47]  INFO 1553: Initializing devices ...
+[2025-08-25 09:38:47]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:38:47]  INFO MATH: Initializing devices ...
+[2025-08-25 09:38:47]  ERROR MATH: Mail Boxes Interrupts not initialized correctly
+[2025-08-25 09:38:47]  ERROR MATH: Devices not initialized correctly
+[2025-08-25 09:38:48]  INFO 1553: Initialized devices. Checking HOLT ready ...
+[2025-08-25 09:38:48]  INFO 1553: Configuring HOLT ...
+[2025-08-25 09:38:48]  INFO 1553: RT Odd Parity  1
+[2025-08-25 09:38:48]  INFO 1553: RT Address  3
+[2025-08-25 09:38:48]  INFO 1553: Starting devices ...
+[2025-08-25 09:38:48]  INFO 1553: Devices running
+[2025-08-25 09:38:48]  INFO 1553: State INITIALIZED
+[2025-08-25 09:38:50]  INFO MONITORING: Devices initialized correctly
+[2025-08-25 09:38:50]  INFO MONITORING: Starting devices ...
+[2025-08-25 09:38:50]  INFO MONITORING: Devices running
+[2025-08-25 09:38:50]  INFO MONITORING: State INITIALIZED
+[2025-08-25 09:38:53]  INFO MATH: Initializing devices ...
+[2025-08-25 09:38:53]  ERROR MATH: Mail Boxes Interrupts not initialized correctly
+[2025-08-25 09:38:53]  ERROR MATH: Devices not initialized correctly
+[2025-08-25 09:39:10]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:39:13]  INFO MONITORING: Devices initialized correctly
+[2025-08-25 09:39:13]  INFO MONITORING: Starting devices ...
+[2025-08-25 09:39:13]  INFO MONITORING: Devices running
+[2025-08-25 09:39:13]  INFO MONITORING: State INITIALIZED
+[2025-08-25 09:41:25]  INFO 1553: Initializing devices ...
+[2025-08-25 09:41:25]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:41:25]  INFO MATH: Initializing devices ...
+[2025-08-25 09:41:25]  ERROR MATH: Mail Boxes Interrupts not initialized correctly
+[2025-08-25 09:41:25]  ERROR MATH: Devices not initialized correctly
+[2025-08-25 09:41:26]  ERROR 1553: Devices not initialized correctly
+[2025-08-25 09:41:26]  INFO 1553: Initialized devices. Checking HOLT ready ...
+[2025-08-25 09:41:26]  INFO 1553: Configuring HOLT ...
+[2025-08-25 09:41:26]  INFO 1553: RT Odd Parity  1
+[2025-08-25 09:41:26]  INFO 1553: RT Address  3
+[2025-08-25 09:41:26]  INFO 1553: Starting devices ...
+[2025-08-25 09:41:26]  INFO 1553: Devices running
+[2025-08-25 09:41:26]  INFO 1553: State INITIALIZED
+[2025-08-25 09:41:28]  ERROR MONITORING: PEU I2C not initialized correctly
+[2025-08-25 09:41:28]  ERROR MONITORING: Devices not initialized correctly
+[2025-08-25 09:48:43]  INFO 1553: Initializing devices ...
+[2025-08-25 09:48:43]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:48:43]  INFO MATH: Initializing devices ...
+[2025-08-25 09:48:43]  ERROR MATH: Mail Boxes Interrupts not initialized correctly
+[2025-08-25 09:48:43]  ERROR MATH: Devices not initialized correctly
+[2025-08-25 09:48:44]  ERROR 1553: Devices not initialized correctly
+[2025-08-25 09:48:44]  INFO 1553: Initialized devices. Checking HOLT ready ...
+[2025-08-25 09:48:44]  INFO 1553: Configuring HOLT ...
+[2025-08-25 09:48:44]  INFO 1553: RT Odd Parity  1
+[2025-08-25 09:48:44]  INFO 1553: RT Address  3
+[2025-08-25 09:48:44]  INFO 1553: Starting devices ...
+[2025-08-25 09:48:44]  INFO 1553: Devices running
+[2025-08-25 09:48:44]  INFO 1553: State INITIALIZED
+[2025-08-25 09:48:46]  ERROR MONITORING: PEU I2C not initialized correctly
+[2025-08-25 09:48:46]  ERROR MONITORING: Devices not initialized correctly
+[2025-08-25 09:49:18]  INFO 1553: Initializing devices ...
+[2025-08-25 09:49:18]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:49:18]  INFO MATH: Initializing devices ...
+[2025-08-25 09:49:18]  INFO MATH: Starting devices ...
+[2025-08-25 09:49:18]  INFO MATH: Devices running
+[2025-08-25 09:49:18]  INFO MATH: State INITIALIZED
+[2025-08-25 09:49:18]  INFO 1553: Initializing devices ...
+[2025-08-25 09:49:18]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:49:18]  INFO MATH: Initializing devices ...
+[2025-08-25 09:49:18]  ERROR MATH: Mail Boxes Interrupts not initialized correctly
+[2025-08-25 09:49:18]  ERROR MATH: Devices not initialized correctly
+[2025-08-25 09:49:19]  INFO 1553: Initialized devices. Checking HOLT ready ...
+[2025-08-25 09:49:19]  INFO 1553: Configuring HOLT ...
+[2025-08-25 09:49:19]  INFO 1553: RT Odd Parity  1
+[2025-08-25 09:49:19]  INFO 1553: RT Address  3
+[2025-08-25 09:49:19]  INFO 1553: Starting devices ...
+[2025-08-25 09:49:19]  INFO 1553: Devices running
+[2025-08-25 09:49:19]  INFO 1553: State INITIALIZED
+[2025-08-25 09:49:21]  INFO MONITORING: Devices initialized correctly
+[2025-08-25 09:49:21]  INFO MONITORING: Starting devices ...
+[2025-08-25 09:49:21]  INFO MONITORING: Devices running
+[2025-08-25 09:49:21]  INFO MONITORING: State INITIALIZED
+[2025-08-25 09:49:23]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:49:23]  INFO MATH: Initializing devices ...
+[2025-08-25 09:49:23]  ERROR MATH: Mail Boxes Interrupts not initialized correctly
+[2025-08-25 09:49:23]  ERROR MATH: Devices not initialized correctly
+[2025-08-25 09:49:26]  INFO MONITORING: Devices initialized correctly
+[2025-08-25 09:49:26]  INFO MONITORING: Starting devices ...
+[2025-08-25 09:49:26]  INFO MONITORING: Devices running
+[2025-08-25 09:49:26]  INFO MONITORING: State INITIALIZED
+[2025-08-25 09:50:30]  INFO 1553: Initializing devices ...
+[2025-08-25 09:50:30]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:50:30]  INFO MATH: Initializing devices ...
+[2025-08-25 09:50:30]  INFO MATH: Starting devices ...
+[2025-08-25 09:50:30]  INFO MATH: Devices running
+[2025-08-25 09:50:30]  INFO MATH: State INITIALIZED
+[2025-08-25 09:50:30]  INFO 1553: Initializing devices ...
+[2025-08-25 09:50:30]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:50:30]  INFO MATH: Initializing devices ...
+[2025-08-25 09:50:30]  ERROR MATH: Mail Boxes Interrupts not initialized correctly
+[2025-08-25 09:50:30]  ERROR MATH: Devices not initialized correctly
+[2025-08-25 09:50:31]  INFO 1553: Initialized devices. Checking HOLT ready ...
+[2025-08-25 09:50:31]  INFO 1553: Configuring HOLT ...
+[2025-08-25 09:50:31]  INFO 1553: RT Odd Parity  1
+[2025-08-25 09:50:31]  INFO 1553: RT Address  3
+[2025-08-25 09:50:31]  INFO 1553: Starting devices ...
+[2025-08-25 09:50:31]  INFO 1553: Devices running
+[2025-08-25 09:50:31]  INFO 1553: State INITIALIZED
+[2025-08-25 09:50:33]  INFO MONITORING: Devices initialized correctly
+[2025-08-25 09:50:33]  INFO MONITORING: Starting devices ...
+[2025-08-25 09:50:33]  INFO MONITORING: Devices running
+[2025-08-25 09:50:33]  INFO MONITORING: State INITIALIZED
+[2025-08-25 09:50:35]  INFO MONITORING: Initializing devices ...
+[2025-08-25 09:50:36]  INFO MATH: Initializing devices ...
+[2025-08-25 09:50:36]  ERROR MATH: Mail Boxes Interrupts not initialized correctly
+[2025-08-25 09:50:36]  ERROR MATH: Devices not initialized correctly
+[2025-08-25 09:50:38]  INFO MONITORING: Devices initialized correctly
+[2025-08-25 09:50:39]  INFO MONITORING: Starting devices ...
+[2025-08-25 09:50:39]  INFO MONITORING: Devices running
+[2025-08-25 09:50:39]  INFO MONITORING: State INITIALIZED
+[2025-08-25 10:08:35]  INFO 1553: Initializing devices ...
+[2025-08-25 10:08:35]  INFO MONITORING: Initializing devices ...
+[2025-08-25 10:08:35]  INFO MATH: Initializing devices ...
+[2025-08-25 10:08:35]  INFO MATH: Starting devices ...
+[2025-08-25 10:08:35]  INFO MATH: Devices running
+[2025-08-25 10:08:35]  INFO MATH: State INITIALIZED
+[2025-08-25 10:08:35]  INFO 1553: Initializing devices ...
+[2025-08-25 10:08:35]  INFO MONITORING: Initializing devices ...
+[2025-08-25 10:08:35]  INFO MATH: Initializing devices ...
+[2025-08-25 10:08:35]  ERROR MATH: Mail Boxes Interrupts not initialized correctly
+[2025-08-25 10:08:35]  ERROR MATH: Devices not initialized correctly
+[2025-08-25 10:08:36]  INFO 1553: Initialized devices. Checking HOLT ready ...
+[2025-08-25 10:08:36]  INFO 1553: Configuring HOLT ...
+[2025-08-25 10:08:36]  INFO 1553: RT Odd Parity  1
+[2025-08-25 10:08:36]  INFO 1553: RT Address  3
+[2025-08-25 10:08:36]  INFO 1553: Starting devices ...
+[2025-08-25 10:08:36]  INFO 1553: Devices running
+[2025-08-25 10:08:36]  INFO 1553: State INITIALIZED
+[2025-08-25 10:08:38]  INFO MONITORING: Devices initialized correctly
+[2025-08-25 10:08:38]  INFO MONITORING: Starting devices ...
+[2025-08-25 10:08:38]  INFO MONITORING: Devices running
+[2025-08-25 10:08:38]  INFO MONITORING: State INITIALIZED
+[2025-08-25 10:08:40]  INFO MATH: Initializing devices ...
+[2025-08-25 10:08:40]  ERROR MATH: Mail Boxes Interrupts not initialized correctly
+[2025-08-25 10:08:40]  ERROR MATH: Devices not initialized correctly
+[2025-08-25 10:08:53]  INFO MONITORING: Initializing devices ...
+[2025-08-25 10:08:56]  ERROR MONITORING: PEU I2C not initialized correctly
+[2025-08-25 10:08:56]  ERROR MONITORING: Devices not initialized correctly

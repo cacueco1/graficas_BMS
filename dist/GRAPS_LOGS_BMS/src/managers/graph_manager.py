@@ -8,6 +8,7 @@ import os
 import json
 import re
 import uuid
+import bisect
 from datetime import datetime
 from PySide6.QtCore import QObject, Signal, Slot, Property
 from src.managers.settings_manager import SettingsManager
@@ -110,6 +111,28 @@ class GraphManager(QObject):
             self._save_meta()
             self.graphsChanged.emit()
 
+    # ── Threshold persistence ──
+    @Slot(str, str, result=str)
+    def setGraphThresholds(self, graph_id: str, thresholds_json: str) -> str:
+        """Save thresholds for a graph. thresholds_json is a JSON array of
+        {y: float, color: str, label: str, style: 'warn'|'critical'}."""
+        if graph_id not in self._meta:
+            return "Graph not found"
+        try:
+            thresholds = json.loads(thresholds_json)
+            self._meta[graph_id]["thresholds"] = thresholds
+            self._save_meta()
+            return ""
+        except Exception as e:
+            return str(e)
+
+    @Slot(str, result=str)
+    def getGraphThresholds(self, graph_id: str) -> str:
+        """Get saved thresholds for a graph as JSON."""
+        meta = self._meta.get(graph_id, {})
+        t = meta.get("thresholds", [])
+        return json.dumps(t)
+
     @Slot(str)
     def removeGraph(self, graph_id: str):
         if graph_id in self._meta:
@@ -141,6 +164,15 @@ class GraphManager(QObject):
             "created_at": meta.get("created_at", ""),
             "format": meta.get("format", ""),
         }
+
+    @Slot(str, result=float)
+    def getGraphT0(self, graph_id: str):
+        """Return t0 (base timestamp in total seconds) for a graph.
+        Used to convert x-axis offsets back to original timestamps."""
+        cache = getattr(self, "_1553_cache", None)
+        if cache and cache.get("graph_id") == graph_id:
+            return float(cache.get("t0", 0))
+        return 0.0
 
     @Slot(str, result="QVariantMap")
     def loadGraphData(self, graph_id: str):
@@ -481,6 +513,7 @@ class GraphManager(QObject):
                     "x": series_x[columns[0]],
                     "y": series_y[columns[0]],
                     "series": all_series,
+                    "t0": t0 or 0,
                     "error": ""
                 }
 
@@ -502,14 +535,15 @@ class GraphManager(QObject):
                 "x": common_x,
                 "y": merged_series[0]["y"] if merged_series else [],
                 "series": merged_series,
+                "t0": t0 or 0,
                 "error": ""
             }
         except Exception as e:
-            return {"x": [], "y": [], "series": [], "error": str(e)}
+            return {"x": [], "y": [], "series": [], "t0": 0, "error": str(e)}
 
     # ── 1553 ICD Definitions (TDE BMS ICDs) ──
 
-    # Housekeeping fields (SA=03, RT→BC, 6 data words = 96 bits)
+    # Housekeeping fields (SA=03, RT→BC, 9 data words = 144 bits)
     # Bits extracted LSB-first from concatenated 16-bit words
     # Battery error flag names (bit index → name)  from ICD "Houskeeping" sheet
     _BATT_ERROR_FLAGS = {
@@ -531,30 +565,38 @@ class GraphManager(QObject):
         1: "Battery Monitoring Error",
     }
 
+    # "Not Valid" patterns for error groups (per ICD: 0xFFF = Not Valid)
+    # Also includes the 0x00FF init pattern observed when BMS is in Power ON
+    _BAT_ERRORS_NOT_VALID = (0x0FFF, 0x00FF, 0xFFFF)
+    _BMS_ERRORS_NOT_VALID = (0x0FFF, 0xFFFF)
+    # Full 16-bit error field offsets for group-level checks
+    _BAT_ERRORS_FIELD = {"offset": 8, "length": 16}
+    _BMS_ERRORS_FIELD = {"offset": 32, "length": 16}
+
     _ICD_HK_FIELDS = [
         {"name": "Battery Status",      "offset": 0,  "length": 2,  "scale": 1.0, "bias": 0, "unit": "",  "type": "enum",
          "enum": {0: "Nominal", 1: "Degraded", 2: "Alarm", 3: "Not Valid"}},
         {"name": "Battery Domain",      "offset": 2,  "length": 2,  "scale": 1.0, "bias": 0, "unit": "",  "type": "enum",
          "enum": {0: "Charge", 1: "Discharge", 2: "Standby", 3: "Not Valid"}},
-        # Battery Errors — expanded to individual 1-bit flags
-        {"name": "Err: Sngl Cell Over-Charge",    "offset": 8,  "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
-        {"name": "Err: Multi Cell Over-Charge",    "offset": 9,  "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
-        {"name": "Err: Sngl Cell Over-Discharge",  "offset": 10, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
-        {"name": "Err: Multi Cell Over-Discharge",  "offset": 11, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
-        {"name": "Err: Sngl Cell Over-Temp",       "offset": 12, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
-        {"name": "Err: Multi Cell Over-Temp",       "offset": 13, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
-        {"name": "Err: Cell Temp Critical",         "offset": 14, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
-        {"name": "Err: Battery Over-Charge",        "offset": 15, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
-        {"name": "Err: Battery Over-Discharge",     "offset": 16, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
-        {"name": "Err: Sngl String Over-Current",   "offset": 17, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
-        {"name": "Err: Multi String Over-Current",   "offset": 18, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+        # Battery Errors — expanded to individual 1-bit flags (error_group for Not Valid check)
+        {"name": "Err: Sngl Cell Over-Charge",    "offset": 8,  "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bat"},
+        {"name": "Err: Multi Cell Over-Charge",    "offset": 9,  "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bat"},
+        {"name": "Err: Sngl Cell Over-Discharge",  "offset": 10, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bat"},
+        {"name": "Err: Multi Cell Over-Discharge",  "offset": 11, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bat"},
+        {"name": "Err: Sngl Cell Over-Temp",       "offset": 12, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bat"},
+        {"name": "Err: Multi Cell Over-Temp",       "offset": 13, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bat"},
+        {"name": "Err: Cell Temp Critical",         "offset": 14, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bat"},
+        {"name": "Err: Battery Over-Charge",        "offset": 15, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bat"},
+        {"name": "Err: Battery Over-Discharge",     "offset": 16, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bat"},
+        {"name": "Err: Sngl String Over-Current",   "offset": 17, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bat"},
+        {"name": "Err: Multi String Over-Current",   "offset": 18, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bat"},
         {"name": "BMS Status",          "offset": 24, "length": 3,  "scale": 1.0, "bias": 0, "unit": "",  "type": "enum",
-         "enum": {0: "Power ON", 1: "Standby", 2: "Operational", 3: "Maintenance", 4: "Self-Test", 5: "Safe", 7: "Not Valid"}},
+         "enum": {0: "Power ON", 1: "Standby", 2: "Operational", 3: "Maintenance", 4: "Self-Test", 5: "Safe", 6: "Not Used", 7: "Not Valid"}},
         {"name": "Balance Status",      "offset": 27, "length": 2,  "scale": 1.0, "bias": 0, "unit": "",  "type": "enum",
          "enum": {0: "Inactive", 1: "Cell to Cell", 2: "Pack to Cell", 3: "Not Valid"}},
-        # BMS Errors — expanded to individual 1-bit flags
-        {"name": "Err: Balance System",              "offset": 32, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
-        {"name": "Err: Battery Monitoring",           "offset": 33, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag"},
+        # BMS Errors — expanded to individual 1-bit flags (error_group for Not Valid check)
+        {"name": "Err: Balance System",              "offset": 32, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bms"},
+        {"name": "Err: Battery Monitoring",           "offset": 33, "length": 1, "scale": 1.0, "bias": 0, "unit": "", "type": "flag", "error_group": "bms"},
         {"name": "Battery SoC",         "offset": 48, "length": 8,  "scale": 0.5, "bias": 0, "unit": "%", "type": "numeric", "invalid": 0xFF},
         {"name": "Battery SoH",         "offset": 56, "length": 8,  "scale": 0.5, "bias": 0, "unit": "%", "type": "numeric", "invalid": 0xFF},
         {"name": "Rec. Charge Current", "offset": 64, "length": 8,  "scale": 0.5, "bias": 0, "unit": "%", "type": "numeric", "invalid": 0xFF},
@@ -719,6 +761,21 @@ class GraphManager(QObject):
         mask = (1 << length) - 1
         return (big_val >> offset) & mask
 
+    def _is_error_group_not_valid(self, words, group):
+        """Check if an error flag group is in a 'Not Valid' / init state.
+        group: 'bat' for Battery Errors (offset 8, 16b) or 'bms' for BMS Errors (offset 32, 16b).
+        Returns True if the full 16-bit error field matches a Not Valid pattern."""
+        if group == "bat":
+            fld = self._BAT_ERRORS_FIELD
+            patterns = self._BAT_ERRORS_NOT_VALID
+        elif group == "bms":
+            fld = self._BMS_ERRORS_FIELD
+            patterns = self._BMS_ERRORS_NOT_VALID
+        else:
+            return False
+        raw16 = self._extract_1553_bits(words, fld["offset"], fld["length"])
+        return raw16 in patterns
+
     @staticmethod
     def _parse_1553_cw(cw_str):
         """Parse command word string like '(03,T,03,06)' or '1C66 (03,T,03,06)'.
@@ -787,6 +844,10 @@ class GraphManager(QObject):
         types = {}
         current_cw = None
         current_msg = ""
+        # Track known ICD codes on FB/CMD SAs for better sample selection
+        fb_code_samples = {}
+        known_fb_codes = set(self._ICD_FB_FIELDS.keys()) | {self._ICD_BAT_MODULE["code"]}
+        known_cmd_codes = set(self._ICD_CMD_FIELDS.keys())
         try:
             with open(filepath, "r", encoding="utf-8") as f:
                 for line in f:
@@ -800,23 +861,58 @@ class GraphManager(QObject):
                             current_cw = cw
                     elif stripped.startswith("0x") and current_cw:
                         key = (current_cw["sa"], current_cw["tr"])
+                        words = [int(w, 16) for w in stripped.split() if w.startswith("0x")]
                         if key not in types:
-                            words = [int(w, 16) for w in stripped.split() if w.startswith("0x")]
                             types[key] = {
                                 "sa": current_cw["sa"], "tr": current_cw["tr"],
                                 "wc": current_cw["wc"], "msg_name": current_msg,
                                 "count": 0, "sample_words": words,
                             }
                         types[key]["count"] += 1
+
+                        # Track known ICD codes for FB/CMD SAs
+                        sa_info = self._ICD_SA_MAP.get(key)
+                        if sa_info and sa_info["type"] in ("fb", "cmd") and words:
+                            w0 = words[0]
+                            relevant = known_fb_codes if sa_info["type"] == "fb" else known_cmd_codes
+                            if w0 in relevant:
+                                if key not in fb_code_samples:
+                                    fb_code_samples[key] = {}
+                                if w0 not in fb_code_samples[key]:
+                                    fb_code_samples[key][w0] = words
+
                         current_cw = None
                         current_msg = ""
         except Exception:
             pass
-        return list(types.values())
+
+        # Expand FB/CMD entries with known ICD codes
+        result = []
+        for entry in types.values():
+            key = (entry["sa"], entry["tr"])
+            code_map = fb_code_samples.get(key)
+            if code_map:
+                first = True
+                for code, sample in code_map.items():
+                    if first:
+                        entry["sample_words"] = sample
+                        result.append(entry)
+                        first = False
+                    else:
+                        result.append({**entry, "sample_words": sample})
+                if first:
+                    result.append(entry)
+            else:
+                result.append(entry)
+        return result
 
     def _scan_1553_raw_msg_types(self, filepath: str):
         """Scan a RAW 1553 file to discover message types."""
         types = {}
+        # For FB SAs, track all unique first-word codes with their sample
+        fb_code_samples = {}  # (sa, tr) -> {code: sample_words}
+        known_fb_codes = set(self._ICD_FB_FIELDS.keys()) | {self._ICD_BAT_MODULE["code"]}
+        known_cmd_codes = set(self._ICD_CMD_FIELDS.keys())
         try:
             with open(filepath, "r", encoding="utf-8") as f:
                 f.readline()  # file header names
@@ -840,9 +936,42 @@ class GraphManager(QObject):
                             "count": 0, "sample_words": words,
                         }
                     types[key]["count"] += 1
+
+                    # For FB/CMD SAs, track known ICD codes with their sample
+                    sa_info = self._ICD_SA_MAP.get(key)
+                    if sa_info and sa_info["type"] in ("fb", "cmd"):
+                        if dc > 0 and len(cols) > 12:
+                            w0 = int(cols[12], 16)
+                            relevant = known_fb_codes if sa_info["type"] == "fb" else known_cmd_codes
+                            if w0 in relevant:
+                                if key not in fb_code_samples:
+                                    fb_code_samples[key] = {}
+                                if w0 not in fb_code_samples[key]:
+                                    words = [int(cols[12 + j], 16) for j in range(min(dc, 32)) if 12 + j < len(cols)]
+                                    fb_code_samples[key][w0] = words
         except Exception:
             pass
-        return list(types.values())
+
+        # Expand FB/CMD entries: replace sample with ICD-matching code,
+        # and create extra entries for additional known codes on same SA.
+        result = []
+        for entry in types.values():
+            key = (entry["sa"], entry["tr"])
+            code_map = fb_code_samples.get(key)
+            if code_map:
+                first = True
+                for code, sample in code_map.items():
+                    if first:
+                        entry["sample_words"] = sample
+                        result.append(entry)
+                        first = False
+                    else:
+                        result.append({**entry, "sample_words": sample})
+                if first:
+                    result.append(entry)  # no ICD codes found, keep original
+            else:
+                result.append(entry)
+        return result
 
     def _get_1553_columns(self, filepath: str):
         """Return selectable columns for a 1553 log using ICD decoding.
@@ -1169,124 +1298,127 @@ class GraphManager(QObject):
                 "x": x_data,
                 "y": series_data[0] if series_data else [],
                 "series": series,
+                "t0": t0 or 0,
                 "error": ""
             }
         except Exception as e:
-            return {"x": [], "y": [], "series": [], "error": str(e)}
+            return {"x": [], "y": [], "series": [], "t0": 0, "error": str(e)}
 
     def _load_1553_raw_data(self, filepath, columns, col_defs):
-        """Parse a 1553 RAW hex file for time-series plotting."""
+        """Parse a 1553 RAW hex file for time-series plotting.
+        Uses cached records from analyze1553() when available to avoid
+        re-parsing the entire file (critical for large RAW files)."""
         x_data = []
         series_data = [[] for _ in columns]
-        t0_us = None
+        t0 = None
 
         # Detect if any requested columns need multiblock battery assembly
         bat = self._ICD_BAT_MODULE
         has_bat_cols = any(c.get("_icd_msg") == "bat_module" for c in col_defs)
         bat_buf = {}       # sa -> words (accumulates one cycle)
-        bat_time_us = None  # timestamp of first block in cycle
+        bat_time = None    # timestamp of first block in cycle
 
         try:
-            with open(filepath, "r", encoding="utf-8") as f:
-                f.readline()  # file header names
-                f.readline()  # file header values
-                f.readline()  # record header names
-                for line in f:
-                    cols = line.strip().split("\t")
-                    if len(cols) < 12:
+            # ── Choose record source ──
+            cache = getattr(self, "_1553_cache", None)
+            cached_records = cache.get("records") if cache else None
+
+            if cached_records:
+                # Fast path: iterate pre-parsed records from analyze1553()
+                record_iter = (
+                    (rec["time"], rec["cw"], rec.get("words_int", []))
+                    for rec in cached_records
+                    if rec.get("cw") is not None
+                )
+            else:
+                # Slow path: parse file from scratch
+                record_iter = self._iter_raw_file_records(filepath)
+
+            for time_s, cw, words in record_iter:
+                current_sa = cw["sa"]
+                current_tr = cw["tr"]
+
+                # ── Battery module accumulation ──
+                if has_bat_cols and current_tr == "T" and current_sa in bat["sas"]:
+                    if current_sa == bat["code_sa"] and words and words[0] == bat["code"]:
+                        bat_buf = {current_sa: words}
+                        bat_time = time_s
+                    elif bat_buf:
+                        bat_buf[current_sa] = words
+
+                    # Check if cycle is complete (all SAs received)
+                    if len(bat_buf) == len(bat["sas"]):
+                        payload = bat_buf[bat["sas"][0]][1:]  # skip code word
+                        for s in bat["sas"][1:]:
+                            payload.extend(bat_buf.get(s, []))
+                        # Extract battery values
+                        bat_values = [float("nan")] * len(columns)
+                        bat_has_data = False
+                        for ci, cdef in enumerate(col_defs):
+                            if cdef.get("_icd_msg") != "bat_module":
+                                continue
+                            bi = cdef["_bat_idx"]
+                            fd = cdef["_bat_field"]
+                            bat_values[ci] = self._bat_module_extract(payload, bi, fd)
+                            bat_has_data = True
+                        if bat_has_data:
+                            if t0 is None:
+                                t0 = bat_time
+                            x_data.append(bat_time - t0)
+                            for ci, v in enumerate(bat_values):
+                                series_data[ci].append(v)
+                        bat_buf = {}
+                    continue  # don't double-process FB records
+
+                # ── Per-message column extraction ──
+                has_data = False
+                values = [float("nan")] * len(columns)
+                for ci, cdef in enumerate(col_defs):
+                    msg_type = cdef.get("_icd_msg", "raw")
+                    target_sa = cdef.get("_icd_sa", -1)
+                    target_tr = cdef.get("_icd_tr", "")
+
+                    if target_sa >= 0 and (current_sa != target_sa or current_tr != target_tr):
                         continue
-                    tt_low = int(cols[1], 16)
-                    tt_high = int(cols[2], 16)
-                    time_us = (tt_high << 32) | tt_low
-                    cwd1_val = int(cols[7], 16)
-                    cw = self._raw_cwd1_decode(cwd1_val)
-                    dc = int(cols[5], 16)
-                    words = [int(cols[12 + j], 16) for j in range(min(dc, 32)) if 12 + j < len(cols)]
 
-                    current_sa = cw["sa"]
-                    current_tr = cw["tr"]
+                    if msg_type == "hk":
+                        fi = cdef.get("_icd_field_idx", 0)
+                        if fi < len(self._ICD_HK_FIELDS):
+                            field = self._ICD_HK_FIELDS[fi]
+                            values[ci] = self._decode_1553_field(words, field)
+                            has_data = True
+                    elif msg_type == "fb":
+                        code = cdef.get("_icd_code", -1)
+                        if words and words[0] == code:
+                            fb_def = self._ICD_FB_FIELDS.get(code)
+                            if fb_def:
+                                fi = cdef.get("_icd_field_idx", 0)
+                                if fi < len(fb_def["fields"]):
+                                    data_words = words[1:]
+                                    values[ci] = self._decode_1553_field(data_words, fb_def["fields"][fi])
+                                    has_data = True
+                    elif msg_type == "cmd":
+                        code = cdef.get("_icd_code", -1)
+                        if words and words[0] == code:
+                            cmd_def = self._ICD_CMD_FIELDS.get(code)
+                            if cmd_def:
+                                fi = cdef.get("_icd_field_idx", 0)
+                                if fi < len(cmd_def["fields"]):
+                                    data_words = words[1:]
+                                    values[ci] = self._decode_1553_field(data_words, cmd_def["fields"][fi])
+                                    has_data = True
+                    elif msg_type == "raw":
+                        wi = cdef.get("_icd_word", 0)
+                        if wi < len(words):
+                            values[ci] = float(words[wi])
+                            has_data = True
 
-                    # ── Battery module accumulation ──
-                    if has_bat_cols and current_tr == "T" and current_sa in bat["sas"]:
-                        if current_sa == bat["code_sa"] and words and words[0] == bat["code"]:
-                            bat_buf = {current_sa: words}
-                            bat_time_us = time_us
-                        elif bat_buf:
-                            bat_buf[current_sa] = words
-
-                        # Check if cycle is complete (all SAs received)
-                        if len(bat_buf) == len(bat["sas"]):
-                            payload = bat_buf[bat["sas"][0]][1:]  # skip code word
-                            for s in bat["sas"][1:]:
-                                payload.extend(bat_buf.get(s, []))
-                            # Extract battery values
-                            bat_values = [float("nan")] * len(columns)
-                            bat_has_data = False
-                            for ci, cdef in enumerate(col_defs):
-                                if cdef.get("_icd_msg") != "bat_module":
-                                    continue
-                                bi = cdef["_bat_idx"]
-                                fd = cdef["_bat_field"]
-                                bat_values[ci] = self._bat_module_extract(payload, bi, fd)
-                                bat_has_data = True
-                            if bat_has_data:
-                                if t0_us is None:
-                                    t0_us = bat_time_us
-                                x_data.append((bat_time_us - t0_us) / 1_000_000)
-                                for ci, v in enumerate(bat_values):
-                                    series_data[ci].append(v)
-                            bat_buf = {}
-                        continue  # don't double-process FB records
-
-                    # ── Per-message column extraction ──
-                    has_data = False
-                    values = [float("nan")] * len(columns)
-                    for ci, cdef in enumerate(col_defs):
-                        msg_type = cdef.get("_icd_msg", "raw")
-                        target_sa = cdef.get("_icd_sa", -1)
-                        target_tr = cdef.get("_icd_tr", "")
-
-                        if target_sa >= 0 and (current_sa != target_sa or current_tr != target_tr):
-                            continue
-
-                        if msg_type == "hk":
-                            fi = cdef.get("_icd_field_idx", 0)
-                            if fi < len(self._ICD_HK_FIELDS):
-                                field = self._ICD_HK_FIELDS[fi]
-                                values[ci] = self._decode_1553_field(words, field)
-                                has_data = True
-                        elif msg_type == "fb":
-                            code = cdef.get("_icd_code", -1)
-                            if words and words[0] == code:
-                                fb_def = self._ICD_FB_FIELDS.get(code)
-                                if fb_def:
-                                    fi = cdef.get("_icd_field_idx", 0)
-                                    if fi < len(fb_def["fields"]):
-                                        data_words = words[1:]
-                                        values[ci] = self._decode_1553_field(data_words, fb_def["fields"][fi])
-                                        has_data = True
-                        elif msg_type == "cmd":
-                            code = cdef.get("_icd_code", -1)
-                            if words and words[0] == code:
-                                cmd_def = self._ICD_CMD_FIELDS.get(code)
-                                if cmd_def:
-                                    fi = cdef.get("_icd_field_idx", 0)
-                                    if fi < len(cmd_def["fields"]):
-                                        data_words = words[1:]
-                                        values[ci] = self._decode_1553_field(data_words, cmd_def["fields"][fi])
-                                        has_data = True
-                        elif msg_type == "raw":
-                            wi = cdef.get("_icd_word", 0)
-                            if wi < len(words):
-                                values[ci] = float(words[wi])
-                                has_data = True
-
-                    if has_data:
-                        if t0_us is None:
-                            t0_us = time_us
-                        x_data.append((time_us - t0_us) / 1_000_000)
-                        for ci, v in enumerate(values):
-                            series_data[ci].append(v)
+                if has_data:
+                    if t0 is None:
+                        t0 = time_s
+                    x_data.append(time_s - t0)
+                    for ci, v in enumerate(values):
+                        series_data[ci].append(v)
 
             series = []
             for ci, cdef in enumerate(col_defs):
@@ -1300,10 +1432,30 @@ class GraphManager(QObject):
                 "x": x_data,
                 "y": series_data[0] if series_data else [],
                 "series": series,
+                "t0": t0 or 0,
                 "error": ""
             }
         except Exception as e:
-            return {"x": [], "y": [], "series": [], "error": str(e)}
+            return {"x": [], "y": [], "series": [], "t0": 0, "error": str(e)}
+
+    def _iter_raw_file_records(self, filepath):
+        """Yield (time_s, cw, words_int) tuples from a RAW hex file."""
+        with open(filepath, "r", encoding="utf-8") as f:
+            f.readline()  # file header names
+            f.readline()  # file header values
+            f.readline()  # record header names
+            for line in f:
+                cols = line.strip().split("\t")
+                if len(cols) < 12:
+                    continue
+                tt_low = int(cols[1], 16)
+                tt_high = int(cols[2], 16)
+                time_s = ((tt_high << 32) | tt_low) / 1_000_000
+                cwd1_val = int(cols[7], 16)
+                cw = self._raw_cwd1_decode(cwd1_val)
+                dc = int(cols[5], 16)
+                words = [int(cols[12 + j], 16) for j in range(min(dc, 32)) if 12 + j < len(cols)]
+                yield time_s, cw, words
 
     def _parse_raw_1553_records(self, filepath):
         """Parse a CoPilot 1553 RAW hex file into records + raw_lines.
@@ -1541,10 +1693,13 @@ class GraphManager(QObject):
                 wi_old = prev_rec.get("words_int", []) if prev_rec else []
                 if cw and cw.get("sa") == 3 and cw.get("tr") == "T" and wi_new and wi_old:
                     decoded_diffs = []
+                    _nv_new = {g: self._is_error_group_not_valid(wi_new, g) for g in ("bat", "bms")}
+                    _nv_old = {g: self._is_error_group_not_valid(wi_old, g) for g in ("bat", "bms")}
                     for field in self._ICD_HK_FIELDS:
                         old_raw = self._extract_1553_bits(wi_old, field["offset"], field["length"])
                         new_raw = self._extract_1553_bits(wi_new, field["offset"], field["length"])
                         if old_raw != new_raw:
+                            eg = field.get("error_group")
                             if field["type"] == "enum":
                                 enums = field.get("enum", {})
                                 decoded_diffs.append({
@@ -1553,10 +1708,12 @@ class GraphManager(QObject):
                                     "new": enums.get(new_raw, str(new_raw)),
                                 })
                             elif field["type"] == "flag":
+                                old_sup = bool(eg and _nv_old.get(eg))
+                                new_sup = bool(eg and _nv_new.get(eg))
                                 decoded_diffs.append({
                                     "field": field["name"],
-                                    "old": "YES" if old_raw else "no",
-                                    "new": "YES" if new_raw else "no",
+                                    "old": "n/a" if old_sup else ("YES" if old_raw else "no"),
+                                    "new": "n/a" if new_sup else ("YES" if new_raw else "no"),
                                 })
                             elif field["type"] == "numeric":
                                 old_val = self._decode_1553_field(wi_old, field)
@@ -1719,6 +1876,19 @@ class GraphManager(QObject):
                 })
                 bat_buf_idx = {}
 
+        # Pre-build sorted HK line numbers for binary search
+        _hk_lines_sorted = []
+        for ri in hk_indices:
+            _hk_lines_sorted.append(records[ri].get("line_no", 0))
+
+        # Restore persisted bookmarks for this log file
+        log_file = self._meta.get(graph_id, {}).get("log_file", "")
+        bm_key = "bookmarks_" + os.path.basename(log_file) if log_file else ""
+        saved_bm = set()
+        if bm_key:
+            saved_bm = set(self._meta.get(graph_id, {}).get(bm_key, []))
+
+        self._chart_data_cache = {}  # invalidate chart data cache
         self._1553_cache = {
             "graph_id": graph_id, "records": records, "t0": t0,
             "hk_indices": hk_indices, "raw_lines": raw_lines,
@@ -1728,7 +1898,9 @@ class GraphManager(QObject):
             "line_to_rec": line_to_rec,
             "bat_cycles": bat_cycles,
             "bat_cycle_list": bat_cycle_list,
-            "bookmarks": set(),
+            "bookmarks": saved_bm,
+            "_hk_lines_sorted": _hk_lines_sorted,
+            "_decode_cache": {},  # line_no → decode result
         }
 
         return {
@@ -1768,14 +1940,27 @@ class GraphManager(QObject):
             prev_wi = cache["records"][prev_rec_idx].get("words_int", [])
 
         fields = []
+        # Pre-compute Not Valid state for each error group once
+        _nv_cache = {}
+        for grp in ("bat", "bms"):
+            _nv_cache[grp] = self._is_error_group_not_valid(wi, grp)
+
         for field in self._ICD_HK_FIELDS:
             raw = self._extract_1553_bits(wi, field["offset"], field["length"])
             decoded = self._decode_1553_field(wi, field)
             entry = {"name": field["name"], "raw": raw, "type": field["type"]}
+
+            eg = field.get("error_group")
+            suppressed = bool(eg and _nv_cache.get(eg))
+            entry["suppressed"] = suppressed
+
             if field["type"] == "enum":
                 entry["value"] = field.get("enum", {}).get(raw, f"Unknown({raw})")
             elif field["type"] == "flag":
-                entry["value"] = "YES" if raw else "no"
+                if suppressed:
+                    entry["value"] = "n/a"
+                else:
+                    entry["value"] = "YES" if raw else "no"
             elif field["type"] == "numeric":
                 entry["value"] = f"{decoded:.1f}" if decoded == decoded else "Not Valid"
                 if field.get("unit"):
@@ -1791,6 +1976,8 @@ class GraphManager(QObject):
 
             # Tooltip with field metadata
             tip_parts = []
+            if suppressed:
+                tip_parts.append("⚠ Grupo de errores no válido (patrón de inicialización)")
             if field["type"] == "enum":
                 tip_parts.append("Tipo: Enumeración")
                 vals = ", ".join(f"{v}={k}" for k, v in sorted(field.get("enum", {}).items()))
@@ -1880,26 +2067,19 @@ class GraphManager(QObject):
 
     @Slot(str, int, result=int)
     def getHKIndexFromRawLine(self, graph_id: str, line_no: int) -> int:
-        """Dado un número de línea cruda, devuelve el índice HK más cercano anterior o igual."""
+        """Dado un número de línea cruda, devuelve el índice HK más cercano anterior o igual.
+        Uses binary search on pre-built sorted line list — O(log n)."""
         cache = getattr(self, "_1553_cache", None)
         if not cache or cache.get("graph_id") != graph_id:
             self.analyze1553(graph_id)
             cache = getattr(self, "_1553_cache", None)
             if not cache:
                 return -1
-        hk_indices = cache.get("hk_indices", [])
-        records = cache.get("records", [])
-        if not hk_indices or not records:
+        hk_lines = cache.get("_hk_lines_sorted", [])
+        if not hk_lines:
             return -1
-        best_idx = -1
-        best_line = -1
-        for i, rec_idx in enumerate(hk_indices):
-            rec = records[rec_idx]
-            ln = rec.get("line_no", -1)
-            if ln <= line_no and ln > best_line:
-                best_idx = i
-                best_line = ln
-        return best_idx
+        idx = bisect.bisect_right(hk_lines, line_no) - 1
+        return idx if idx >= 0 else -1
 
     @Slot(str, int, result="QVariant")
     def decodeRecordAtLine(self, graph_id: str, line_no: int):
@@ -1907,13 +2087,17 @@ class GraphManager(QObject):
         Returns {record_num, time_str, msg_type, msg_name, bus, warn, error,
                  cw: {rt,tr,sa,wc}, words_hex: [...],
                  decoded_fields: [{name, value, raw_hex, type, changed}]}
-        or empty dict if no record found."""
+        or empty dict if no record found. Results are cached per line."""
         cache = getattr(self, "_1553_cache", None)
         if not cache or cache.get("graph_id") != graph_id:
             self.analyze1553(graph_id)
             cache = getattr(self, "_1553_cache", None)
             if not cache:
                 return {}
+        # Check decode cache first
+        dc = cache.get("_decode_cache", {})
+        if line_no in dc:
+            return dc[line_no]
         line_to_rec = cache.get("line_to_rec", {})
         rec_i = line_to_rec.get(line_no, -1)
         if rec_i < 0:
@@ -2026,12 +2210,14 @@ class GraphManager(QObject):
                 entry["value"] = str(raw)
             decoded.append(entry)
         result["decoded_fields"] = decoded
+        dc[line_no] = result
         return result
 
-    @Slot(str, str, result="QVariantList")
-    def findRawLogLines(self, graph_id: str, query: str):
+    @Slot(str, str, bool, result="QVariantList")
+    def findRawLogLines(self, graph_id: str, query: str, use_regex: bool = False):
         """Search raw log lines for a text query (case-insensitive).
-        Returns list of {line_no, text} for up to 500 matches."""
+        When use_regex is True, query is treated as a regex pattern.
+        Returns list of {line_no, text, match_start, match_end} for up to 500 matches."""
         cache = getattr(self, "_1553_cache", None)
         if not cache or cache.get("graph_id") != graph_id:
             self.analyze1553(graph_id)
@@ -2039,29 +2225,61 @@ class GraphManager(QObject):
             if not cache:
                 return []
         parsed = cache.get("parsed_lines", [])
-        q = query.lower()
         results = []
-        for i, p in enumerate(parsed):
-            if q in p["text"].lower():
-                results.append({"line_no": i, "text": p["text"].strip()})
-                if len(results) >= 500:
-                    break
+        if use_regex:
+            try:
+                pattern = re.compile(query, re.IGNORECASE)
+            except re.error:
+                return []
+            for i, p in enumerate(parsed):
+                m = pattern.search(p["text"])
+                if m:
+                    results.append({"line_no": i, "text": p["text"].strip(),
+                                    "match_start": m.start(), "match_end": m.end()})
+                    if len(results) >= 500:
+                        break
+        else:
+            q = query.lower()
+            for i, p in enumerate(parsed):
+                idx = p["text"].lower().find(q)
+                if idx >= 0:
+                    results.append({"line_no": i, "text": p["text"].strip(),
+                                    "match_start": idx, "match_end": idx + len(q)})
+                    if len(results) >= 500:
+                        break
         return results
 
     # ── Phase 2: Bookmarks, Error Navigation, Filtering ──
 
     @Slot(str, int, result=bool)
     def toggleBookmark(self, graph_id: str, line_no: int) -> bool:
-        """Toggle a bookmark on a raw-log line. Returns True if now bookmarked."""
+        """Toggle a bookmark on a raw-log line. Returns True if now bookmarked.
+        Persists bookmarks to graph metadata."""
         cache = getattr(self, "_1553_cache", None)
         if not cache or cache.get("graph_id") != graph_id:
             return False
         bm = cache.get("bookmarks", set())
         if line_no in bm:
             bm.discard(line_no)
-            return False
-        bm.add(line_no)
-        return True
+            result = False
+        else:
+            bm.add(line_no)
+            result = True
+        # Persist to meta
+        self._persist_bookmarks(graph_id)
+        return result
+
+    def _persist_bookmarks(self, graph_id: str):
+        """Save current bookmarks to graph metadata for persistence."""
+        cache = getattr(self, "_1553_cache", None)
+        if not cache:
+            return
+        bm = cache.get("bookmarks", set())
+        log_file = self._meta.get(graph_id, {}).get("log_file", "")
+        if log_file and graph_id in self._meta:
+            bm_key = "bookmarks_" + os.path.basename(log_file)
+            self._meta[graph_id][bm_key] = sorted(bm)
+            self._save_meta()
 
     @Slot(str, int, result=bool)
     def isBookmarked(self, graph_id: str, line_no: int) -> bool:
@@ -2180,6 +2398,31 @@ class GraphManager(QObject):
                     counts["warnings"] += 1
         return counts
 
+    def _get_filtered_indices(self, graph_id: str, filter_json: str):
+        """Get or build cached list of line indices that pass the filter."""
+        import json as _json
+        cache = getattr(self, "_1553_cache", None)
+        if not cache or cache.get("graph_id") != graph_id:
+            return []
+        fc = cache.get("_filtered_cache")
+        if fc and fc.get("filter_json") == filter_json:
+            return fc["indices"]
+        parsed = cache.get("parsed_lines", [])
+        try:
+            filters = _json.loads(filter_json)
+        except Exception:
+            filters = {}
+        indices = []
+        for i, p in enumerate(parsed):
+            if not p["is_record_start"] and p["rec_idx"] < 0:
+                indices.append(i)
+                continue
+            mt = p["msg_type"]
+            if not mt or filters.get(mt, True):
+                indices.append(i)
+        cache["_filtered_cache"] = {"filter_json": filter_json, "indices": indices}
+        return indices
+
     @Slot(str, str, int, int, result="QVariantList")
     def getFilteredRawLogPage(self, graph_id: str, filter_json: str,
                               start_idx: int, count: int):
@@ -2187,33 +2430,16 @@ class GraphManager(QObject):
         filter_json: JSON object like '{"hk":true,"cmd":true,"fb":false,...}'
         Returns list of line entries matching the filter, paginated.
         Each entry includes original line_no for positioning."""
-        import json as _json
         cache = getattr(self, "_1553_cache", None)
         if not cache or cache.get("graph_id") != graph_id:
             return []
         parsed = cache.get("parsed_lines", [])
-        try:
-            filters = _json.loads(filter_json)
-        except Exception:
+        filtered = self._get_filtered_indices(graph_id, filter_json)
+        if not filtered:
             return []
 
-        # Build filtered line indices
-        filtered = []
-        for i, p in enumerate(parsed):
-            # Non-record lines: always show (separators, headers)
-            if not p["is_record_start"] and p["rec_idx"] < 0:
-                filtered.append(i)
-                continue
-            # Lines belonging to a record: check msg_type filter
-            mt = p["msg_type"]
-            if not mt:
-                filtered.append(i)
-                continue
-            if filters.get(mt, True):
-                filtered.append(i)
-
         # Paginate
-        start_idx = max(0, min(start_idx, len(filtered) - 1)) if filtered else 0
+        start_idx = max(0, min(start_idx, len(filtered) - 1))
         end = min(start_idx + count, len(filtered))
         result = []
         for j in range(start_idx, end):
@@ -2235,24 +2461,22 @@ class GraphManager(QObject):
     @Slot(str, str, result=int)
     def getFilteredRawLogTotal(self, graph_id: str, filter_json: str) -> int:
         """Return total number of lines after filtering by message type."""
-        import json as _json
-        cache = getattr(self, "_1553_cache", None)
-        if not cache or cache.get("graph_id") != graph_id:
-            return 0
-        parsed = cache.get("parsed_lines", [])
-        try:
-            filters = _json.loads(filter_json)
-        except Exception:
-            return 0
-        total = 0
-        for p in parsed:
-            if not p["is_record_start"] and p["rec_idx"] < 0:
-                total += 1
-                continue
-            mt = p["msg_type"]
-            if not mt or filters.get(mt, True):
-                total += 1
-        return total
+        return len(self._get_filtered_indices(graph_id, filter_json))
+
+    @Slot(str, str, int, result=int)
+    def getFilteredIndexOf(self, graph_id: str, filter_json: str,
+                           real_line_no: int) -> int:
+        """Return the filtered index for a given real line number, or nearest."""
+        indices = self._get_filtered_indices(graph_id, filter_json)
+        if not indices:
+            return -1
+        idx = bisect.bisect_left(indices, real_line_no)
+        if idx < len(indices) and indices[idx] == real_line_no:
+            return idx
+        # Return nearest visible index
+        if idx < len(indices):
+            return idx
+        return len(indices) - 1
 
     # Color palette for bit-map field visualization (22 fields max)
     _FIELD_COLORS = [
@@ -2288,17 +2512,22 @@ class GraphManager(QObject):
         total_bits = n_words * 16
         bit_field_map = [-1] * total_bits  # -1 = reserved
 
+        # Pre-compute Not Valid state for error groups
+        _nv_cache = {grp: self._is_error_group_not_valid(wi, grp) for grp in ("bat", "bms")}
+
         fields_info = []
         for fi, field in enumerate(self._ICD_HK_FIELDS):
             off = field["offset"]
             length = field["length"]
             color = self._FIELD_COLORS[fi % len(self._FIELD_COLORS)]
+            eg = field.get("error_group")
+            suppressed = bool(eg and _nv_cache.get(eg))
             # Decode the field value
             raw = self._extract_1553_bits(wi, off, length)
             if field["type"] == "enum":
                 decoded = field.get("enum", {}).get(raw, f"Unknown({raw})")
             elif field["type"] == "flag":
-                decoded = "YES" if raw else "no"
+                decoded = "n/a" if suppressed else ("YES" if raw else "no")
             elif field["type"] == "numeric":
                 val = self._decode_1553_field(wi, field)
                 unit = field.get("unit", "")
@@ -2309,6 +2538,7 @@ class GraphManager(QObject):
                 "name": field["name"], "color": color,
                 "offset": off, "length": length, "type": field["type"],
                 "decoded": decoded, "raw_hex": f"0x{raw:02X}",
+                "suppressed": suppressed,
             })
             for b in range(length):
                 if off + b < total_bits:
@@ -2334,6 +2564,7 @@ class GraphManager(QObject):
                     "field_type": fields_info[fi]["type"] if fi >= 0 else "",
                     "is_reserved": fi < 0,
                     "offset": global_bit,
+                    "suppressed": fields_info[fi]["suppressed"] if fi >= 0 else False,
                 })
             words_data.append({"hex": hex_str, "bits": bits, "word_index": w_idx})
 
@@ -2560,6 +2791,77 @@ class GraphManager(QObject):
         cache["bat_timeseries"] = {"max_points": max_points, "data": result_data}
         return result_data
 
+    @Slot(str, str, int, result="QVariant")
+    def getBatHeatmapData(self, graph_id: str, field_name: str, max_cols: int = 150):
+        """Return heatmap matrix: value[module][time] for a given field.
+        field_name: 'Voltage', 'Current', 'Temperature', 'SoC', 'SOHC', 'SOHR'
+        Returns {times: [...], modules: 24, data: [[v00,v01,...],[v10,...],...],
+                 vmin, vmax, unit}."""
+        cache = getattr(self, "_1553_cache", None)
+        if not cache or cache.get("graph_id") != graph_id:
+            self.analyze1553(graph_id)
+            cache = getattr(self, "_1553_cache", None)
+            if not cache:
+                return {"times": [], "modules": 0, "data": [], "vmin": 0, "vmax": 0, "unit": ""}
+
+        bat_list = cache.get("bat_cycle_list", [])
+        if not bat_list:
+            return {"times": [], "modules": 0, "data": [], "vmin": 0, "vmax": 0, "unit": ""}
+
+        t0 = cache["t0"]
+        n = len(bat_list)
+        bm = self._ICD_BAT_MODULE
+
+        # Find field def for unit
+        unit = ""
+        for fdef in bm["fields"]:
+            if fdef["name"] == field_name:
+                unit = fdef.get("unit", "")
+                break
+
+        # Downsample time axis
+        if n <= max_cols:
+            sample = list(range(n))
+        else:
+            step = n / max_cols
+            sample = [int(i * step) for i in range(max_cols)]
+            if sample[-1] != n - 1:
+                sample.append(n - 1)
+
+        times = []
+        # data[module_idx][time_idx]
+        data = [[] for _ in range(bm["n_modules"])]
+        vmin = float("inf")
+        vmax = float("-inf")
+
+        for si in sample:
+            cycle = bat_list[si]
+            times.append(round(cycle["time"] - t0, 3))
+            modules = self._decode_bat_cycle(cycle["payload"])
+            for mi, mod in enumerate(modules):
+                val = 0
+                for f in mod["fields"]:
+                    if f["name"] == field_name:
+                        val = f["numeric"]
+                        break
+                data[mi].append(round(val, 2))
+                if val == val:  # not NaN
+                    vmin = min(vmin, val)
+                    vmax = max(vmax, val)
+
+        if vmin == float("inf"):
+            vmin = 0
+            vmax = 1
+
+        return {
+            "times": times,
+            "modules": bm["n_modules"],
+            "data": data,
+            "vmin": round(vmin, 2),
+            "vmax": round(vmax, 2),
+            "unit": unit,
+        }
+
     @Slot(str, result="QVariant")
     def getBatStats(self, graph_id: str):
         """Return global battery statistics over the entire session.
@@ -2776,10 +3078,11 @@ class GraphManager(QObject):
                 "x": x_data,
                 "y": series_data[0] if series_data else [],
                 "series": series,
+                "t0": t0 or 0,
                 "error": ""
             }
         except Exception as e:
-            return {"x": [], "y": [], "series": [], "error": str(e)}
+            return {"x": [], "y": [], "series": [], "t0": 0, "error": str(e)}
 
     @Slot(str, result="QVariantList")
     def getLogColumns(self, filepath: str):
@@ -2921,6 +3224,377 @@ class GraphManager(QObject):
         "#a3e635", "#c084fc", "#67e8f9", "#fde047",
     ]
 
+    @staticmethod
+    def _lttb_downsample(x: list, series: list, target: int) -> list:
+        """Largest-Triangle-Three-Buckets downsampling.
+        Uses the sum of Y values across all continuous series to pick the
+        visually most representative point per bucket.
+        Always keeps first and last points."""
+        n = len(x)
+        if n <= target:
+            return list(range(n))
+        # Combine all continuous Y arrays for importance scoring
+        y_combined = [0.0] * n
+        n_series = 0
+        for s in series:
+            if s.get("_field_type", "numeric") in ("enum", "flag"):
+                continue
+            sy = s.get("y", [])
+            for i in range(min(n, len(sy))):
+                v = sy[i]
+                if v == v:  # not NaN
+                    y_combined[i] += v
+            n_series += 1
+        if n_series > 1:
+            inv = 1.0 / n_series
+            for i in range(n):
+                y_combined[i] *= inv
+
+        indices = [0]
+        bucket_size = (n - 2) / (target - 2)
+        a = 0  # index of previously selected point
+
+        for bkt in range(target - 2):
+            # Next bucket boundaries
+            b_start = int((bkt + 1) * bucket_size) + 1
+            b_end = int((bkt + 2) * bucket_size) + 1
+            if b_end > n - 1:
+                b_end = n - 1
+
+            # Average of next bucket (for the triangle)
+            c_start = b_end
+            c_end = int((bkt + 3) * bucket_size) + 1 if bkt + 3 <= target - 2 else n
+            if c_end > n:
+                c_end = n
+            avg_x = 0.0
+            avg_y = 0.0
+            c_count = c_end - c_start
+            if c_count > 0:
+                for ci in range(c_start, c_end):
+                    avg_x += x[ci]
+                    avg_y += y_combined[ci]
+                avg_x /= c_count
+                avg_y /= c_count
+            else:
+                avg_x = x[-1]
+                avg_y = y_combined[-1]
+
+            # Find point in current bucket with largest triangle area
+            best_area = -1.0
+            best_idx = b_start
+            ax = x[a]
+            ay = y_combined[a]
+            for bi in range(b_start, min(b_end, n)):
+                area = abs((ax - avg_x) * (y_combined[bi] - ay)
+                           - (ax - x[bi]) * (avg_y - ay))
+                if area > best_area:
+                    best_area = area
+                    best_idx = bi
+
+            indices.append(best_idx)
+            a = best_idx
+
+        indices.append(n - 1)
+        return indices
+
+    @Slot(str, str, float, int, result=str)
+    def detect1553Anomalies(self, graph_id: str, columns_json: str,
+                            sigma: float = 5.0, window: int = 200) -> str:
+        """Detect anomalous ranges in 1553 data using global statistics.
+        Only flags values that deviate significantly from the overall series
+        behavior. Uses global mean/std instead of rolling window to avoid
+        flagging normal transitions (charge/discharge cycles).
+        Returns JSON: {ranges: [{start_x, end_x, series_name}]}"""
+        meta = self._meta.get(graph_id, {})
+        log_file = meta.get("log_file", "")
+        if not log_file:
+            return json.dumps({"ranges": []})
+        cols = json.loads(columns_json)
+        if not cols:
+            return json.dumps({"ranges": []})
+        cache_key = (log_file, tuple(cols))
+        _cdc = getattr(self, "_chart_data_cache", {})
+        data = _cdc.get(cache_key) or self._load_1553_data(log_file, cols)
+        x = data.get("x", [])
+        raw_series = data.get("series", [])
+        if not x or not raw_series:
+            return json.dumps({"ranges": []})
+
+        all_ranges = []
+        # Only process first series to avoid duplicate ranges from correlated
+        # battery modules (all 24 modules show the same transitions)
+        processed = 0
+        for s in raw_series:
+            if processed >= 1:
+                break
+            sy = s.get("y", [])
+            ft = s.get("_field_type", "numeric")
+            if ft in ("enum", "flag") or len(sy) < window:
+                continue
+            processed += 1
+            name = s.get("name", "")
+            n = min(len(x), len(sy))
+            # Compute global mean & std (robust: use median approach via sorting)
+            valid = [(i, sy[i]) for i in range(n) if sy[i] == sy[i]]
+            if len(valid) < window:
+                continue
+            vals = [v for _, v in valid]
+            vals_sorted = sorted(vals)
+            q1 = vals_sorted[len(vals_sorted) // 4]
+            q3 = vals_sorted[3 * len(vals_sorted) // 4]
+            iqr = q3 - q1
+            if iqr == 0:
+                continue
+            median = vals_sorted[len(vals_sorted) // 2]
+            # Use IQR-based outlier detection (more robust than z-score)
+            # Only flag extreme outliers: beyond Q1 - sigma*IQR or Q3 + sigma*IQR
+            lower = q1 - sigma * iqr
+            upper = q3 + sigma * iqr
+            # Scan for anomalous ranges
+            in_anomaly = False
+            start_x = 0.0
+            start_i = 0
+            min_duration_pts = max(5, n // 500)  # minimum points to count
+            for i in range(n):
+                v = sy[i]
+                if v != v:
+                    continue
+                is_anom = v < lower or v > upper
+                if is_anom:
+                    if not in_anomaly:
+                        start_x = x[i]
+                        start_i = i
+                        in_anomaly = True
+                else:
+                    if in_anomaly:
+                        # Only keep if the anomalous run is long enough
+                        if (i - start_i) >= min_duration_pts:
+                            all_ranges.append({
+                                "start_x": start_x,
+                                "end_x": x[max(0, i - 1)],
+                                "series_name": name
+                            })
+                        in_anomaly = False
+            if in_anomaly and (n - start_i) >= min_duration_pts:
+                all_ranges.append({
+                    "start_x": start_x,
+                    "end_x": x[n - 1],
+                    "series_name": name
+                })
+        return json.dumps({"ranges": all_ranges})
+
+    @Slot(str, str, result=str)
+    def detect1553Cycles(self, graph_id: str, columns_json: str) -> str:
+        """Detect charge/discharge cycles in battery or continuous data.
+        Uses smoothed trend-direction changes to find valleys (cycle boundaries).
+        Returns JSON: {cycles: [{start_x, end_x, idx, duration, vmin, vmax, delta}],
+                       name, unit}"""
+        meta = self._meta.get(graph_id, {})
+        log_file = meta.get("log_file", "")
+        if not log_file:
+            return json.dumps({"cycles": []})
+        cols = json.loads(columns_json)
+        if not cols:
+            return json.dumps({"cycles": []})
+        cache_key = (log_file, tuple(cols))
+        _cdc = getattr(self, "_chart_data_cache", {})
+        data = _cdc.get(cache_key) or self._load_1553_data(log_file, cols)
+        x = data.get("x", [])
+        raw_series = data.get("series", [])
+        if not x or not raw_series:
+            return json.dumps({"cycles": []})
+        # Pick first continuous series
+        series = None
+        for s in raw_series:
+            if s.get("_field_type", "numeric") not in ("enum", "flag"):
+                series = s
+                break
+        if series is None and raw_series:
+            series = raw_series[0]
+        if series is None:
+            return json.dumps({"cycles": []})
+        sy = series.get("y", [])
+        n = min(len(x), len(sy))
+        if n < 20:
+            return json.dumps({"cycles": []})
+
+        # Heavy smoothing to eliminate noise
+        win = max(3, n // 100)
+        cum = [0.0] * (n + 1)
+        for i in range(n):
+            v = sy[i] if sy[i] == sy[i] else 0.0
+            cum[i + 1] = cum[i] + v
+        smooth = [0.0] * n
+        for i in range(n):
+            lo = max(0, i - win)
+            hi = min(n, i + win + 1)
+            smooth[i] = (cum[hi] - cum[lo]) / (hi - lo)
+
+        data_range = max(smooth) - min(smooth)
+        if data_range == 0:
+            return json.dumps({"cycles": []})
+
+        # Compute trend direction using a coarser derivative
+        # Compare smoothed value with value `step` samples back
+        step = max(3, n // 200)
+        trend = [0] * n  # +1=rising, -1=falling, 0=flat
+        noise_band = data_range * 0.02  # 2% dead-band
+        for i in range(step, n):
+            diff = smooth[i] - smooth[i - step]
+            if diff > noise_band:
+                trend[i] = 1
+            elif diff < -noise_band:
+                trend[i] = -1
+
+        # Find valleys: where trend goes from falling (-1) to rising (+1)
+        # Also find peaks: where trend goes from rising (+1) to falling (-1)
+        valleys = []
+        min_cycle_pts = max(20, n // 50)  # minimum points in a cycle
+
+        last_trend = 0
+        for i in range(n):
+            if trend[i] == 0:
+                continue
+            if last_trend == -1 and trend[i] == 1:
+                # Transition from falling to rising = valley
+                # Find the actual minimum in the transition zone
+                zone_start = max(0, i - step * 3)
+                zone_end = min(n, i + step)
+                min_val = smooth[zone_start]
+                min_idx = zone_start
+                for j in range(zone_start, zone_end):
+                    if smooth[j] < min_val:
+                        min_val = smooth[j]
+                        min_idx = j
+                # Deduplicate: skip if too close to last valley
+                if not valleys or (min_idx - valleys[-1]) > min_cycle_pts:
+                    valleys.append(min_idx)
+                elif smooth[min_idx] < smooth[valleys[-1]]:
+                    valleys[-1] = min_idx
+            last_trend = trend[i]
+
+        # Build cycles from valley to valley
+        # Add boundaries at start/end if needed
+        if valleys:
+            if valleys[0] > min_cycle_pts:
+                valleys = [0] + valleys
+            if n - 1 - valleys[-1] > min_cycle_pts:
+                valleys.append(n - 1)
+        elif n > min_cycle_pts:
+            # No valleys found = single monotonic segment, not a cycle
+            return json.dumps({"cycles": [], "name": series.get("name", ""),
+                               "unit": series.get("unit", "")})
+
+        cycles = []
+        for ci in range(len(valleys) - 1):
+            i0 = valleys[ci]
+            i1 = valleys[ci + 1]
+            seg = sy[i0:i1 + 1]
+            valid = [v for v in seg if v == v]
+            if not valid:
+                continue
+            vmin_val = min(valid)
+            vmax_val = max(valid)
+            delta = vmax_val - vmin_val
+            # Skip trivial cycles (less than 5% of total range)
+            if delta < data_range * 0.05:
+                continue
+            cycles.append({
+                "start_x": round(x[i0], 6),
+                "end_x": round(x[i1], 6),
+                "idx": len(cycles) + 1,
+                "duration": round(x[i1] - x[i0], 2),
+                "vmin": round(vmin_val, 4),
+                "vmax": round(vmax_val, 4),
+                "delta": round(delta, 4),
+            })
+
+        return json.dumps({
+            "cycles": cycles,
+            "name": series.get("name", ""),
+            "unit": series.get("unit", ""),
+        })
+
+    @Slot(str, str, str, result=str)
+    def get1553Correlation(self, graph_id: str, col_x_json: str,
+                           col_y_json: str) -> str:
+        """Compute scatter data + linear regression for two columns.
+        Returns JSON: {x:[], y:[], r, slope, intercept, name_x, name_y, unit_x, unit_y}"""
+        meta = self._meta.get(graph_id, {})
+        log_file = meta.get("log_file", "")
+        if not log_file:
+            return "{}"
+        col_x = json.loads(col_x_json)
+        col_y = json.loads(col_y_json)
+
+        data_x = self._load_1553_data(log_file, [col_x])
+        data_y = self._load_1553_data(log_file, [col_y])
+        sx = data_x.get("series", [])
+        sy_list = data_y.get("series", [])
+        if not sx or not sy_list:
+            return "{}"
+        s_x = sx[0]
+        s_y = sy_list[0]
+        x_time = data_x.get("x", [])
+        y_time = data_y.get("x", [])
+        x_vals = s_x.get("y", [])
+        y_vals = s_y.get("y", [])
+        # Align by time — build time→value maps, match common times
+        # Use nearest-neighbor matching within tolerance
+        if not x_vals or not y_vals:
+            return "{}"
+        # Build index for y_time
+        import bisect
+        tol = 0.05  # 50ms tolerance
+        paired_x = []
+        paired_y = []
+        for i, tx in enumerate(x_time):
+            idx = bisect.bisect_left(y_time, tx - tol)
+            if idx < len(y_time) and abs(y_time[idx] - tx) <= tol:
+                vx = x_vals[i]
+                vy = y_vals[idx]
+                if vx == vx and vy == vy:  # skip NaN
+                    paired_x.append(vx)
+                    paired_y.append(vy)
+        n = len(paired_x)
+        if n < 2:
+            return "{}"
+        # Downsample for rendering (max 4000 points)
+        if n > 4000:
+            step = n / 4000
+            dx = [paired_x[int(i * step)] for i in range(4000)]
+            dy = [paired_y[int(i * step)] for i in range(4000)]
+        else:
+            dx, dy = paired_x, paired_y
+        # Linear regression
+        sx_sum = sum(paired_x)
+        sy_sum = sum(paired_y)
+        sxy = sum(a * b for a, b in zip(paired_x, paired_y))
+        sx2 = sum(a * a for a in paired_x)
+        sy2 = sum(b * b for b in paired_y)
+        mean_x = sx_sum / n
+        mean_y = sy_sum / n
+        denom = sx2 - (sx_sum ** 2) / n
+        slope = (sxy - sx_sum * sy_sum / n) / denom if denom else 0
+        intercept = mean_y - slope * mean_x
+        # Pearson r
+        num = n * sxy - sx_sum * sy_sum
+        d1 = (n * sx2 - sx_sum ** 2) ** 0.5
+        d2 = (n * sy2 - sy_sum ** 2) ** 0.5
+        r = num / (d1 * d2) if d1 and d2 else 0
+        return json.dumps({
+            "x": [round(v, 6) for v in dx],
+            "y": [round(v, 6) for v in dy],
+            "r": round(r, 6),
+            "slope": round(slope, 6),
+            "intercept": round(intercept, 6),
+            "name_x": s_x.get("name", ""),
+            "name_y": s_y.get("name", ""),
+            "unit_x": s_x.get("unit", ""),
+            "unit_y": s_y.get("unit", ""),
+            "n": n,
+        })
+
     @Slot(str, str, int, result=str)
     def get1553ChartData(self, graph_id: str, columns_json: str,
                          max_points: int = 4000):
@@ -2935,7 +3609,14 @@ class GraphManager(QObject):
         cols = json.loads(columns_json)
         if not cols:
             return "{}"
-        data = self._load_1553_data(log_file, cols)
+        # Cache chart source data keyed by (file, columns) to avoid re-parsing
+        cache_key = (log_file, tuple(cols))
+        _cdc = getattr(self, "_chart_data_cache", {})
+        if cache_key in _cdc:
+            data = _cdc[cache_key]
+        else:
+            data = self._load_1553_data(log_file, cols)
+            self._chart_data_cache = {cache_key: data}  # keep only latest
         x = data.get("x", [])
         raw_series = data.get("series", [])
         if not x or not raw_series:
@@ -2944,10 +3625,18 @@ class GraphManager(QObject):
         n = len(x)
         # Downsample if too many points
         if n > max_points:
-            step = n / max_points
-            indices = [int(i * step) for i in range(max_points)]
-            if indices[-1] != n - 1:
-                indices.append(n - 1)
+            # Use LTTB for continuous series, fixed-step for step/enum
+            has_continuous = any(
+                s.get("_field_type", "numeric") not in ("enum", "flag")
+                for s in raw_series
+            )
+            if has_continuous:
+                indices = self._lttb_downsample(x, raw_series, max_points)
+            else:
+                step = n / max_points
+                indices = [int(i * step) for i in range(max_points)]
+                if indices[-1] != n - 1:
+                    indices.append(n - 1)
             dx = [x[i] for i in indices]
         else:
             indices = None
@@ -2989,11 +3678,196 @@ class GraphManager(QObject):
         ymin -= yr * 0.02
         ymax += yr * 0.02
 
+        # Retrieve t0 (base timestamp in total seconds) for timestamp axis
+        cache = getattr(self, "_1553_cache", None)
+        t0_abs = cache.get("t0", 0) if cache else 0
+
         return json.dumps({
             "x": dx,
             "series": series_out,
             "xmin": xmin, "xmax": xmax,
             "ymin": ymin, "ymax": ymax,
+            "t0": t0_abs,
+        })
+
+    @Slot(str, str, int, str, result=str)
+    def get1553TimelineData(self, graph_ids_json: str, columns_json: str,
+                            max_points: int, mode: str):
+        """Merge multiple graphs onto a shared timeline (any format).
+        mode: 'gaps' (real timestamps with gaps) or 'consecutive' (no gaps).
+        Returns JSON: {x, series, xmin, xmax, ymin, ymax, t0, segments}."""
+        graph_ids = json.loads(graph_ids_json)
+        cols = json.loads(columns_json)
+        if not graph_ids or not cols:
+            return "{}"
+
+        # Load each graph's data (dispatching by format)
+        segments = []
+        for gid in graph_ids:
+            meta = self._meta.get(gid, {})
+            log_file = meta.get("log_file", "")
+            if not log_file:
+                continue
+            fmt = meta.get("format", "")
+            if fmt == "1553":
+                data = self._load_1553_data(log_file, cols)
+            elif fmt == "com":
+                data = self._load_com_data(log_file, cols)
+            else:
+                data = self._load_multicol_data(log_file, cols)
+            x = data.get("x", [])
+            raw_series = data.get("series", [])
+            seg_t0 = data.get("t0", 0)
+            if not x or not raw_series:
+                continue
+            segments.append({
+                "gid": gid,
+                "name": meta.get("name", gid),
+                "t0": seg_t0,
+                "x": x,
+                "series": raw_series,
+                "duration": x[-1] - x[0] if len(x) > 1 else 0,
+            })
+
+        if not segments:
+            return "{}"
+
+        # Sort by absolute time
+        segments.sort(key=lambda s: s["t0"])
+
+        num_series = len(segments[0]["series"])
+        combined_x = []
+        combined_series = [[] for _ in range(num_series)]
+        segment_info = []
+        nan = float("nan")
+
+        if mode == "gaps":
+            global_t0 = segments[0]["t0"]
+            for i, seg in enumerate(segments):
+                if i > 0:
+                    # NaN separator between segments
+                    combined_x.append(nan)
+                    for si in range(num_series):
+                        combined_series[si].append(nan)
+                offset = seg["t0"] - global_t0
+                start_x = offset + seg["x"][0] if seg["x"] else offset
+                for xi in seg["x"]:
+                    combined_x.append(offset + xi)
+                for si in range(num_series):
+                    if si < len(seg["series"]):
+                        combined_series[si].extend(seg["series"][si]["y"])
+                    else:
+                        combined_series[si].extend([nan] * len(seg["x"]))
+                end_x = offset + seg["x"][-1] if seg["x"] else offset
+                segment_info.append({
+                    "graphId": seg["gid"],
+                    "name": seg["name"],
+                    "startX": start_x,
+                    "endX": end_x,
+                })
+        else:
+            # Consecutive mode: no gaps
+            cursor = 0.0
+            gap = 0.5  # small visual gap between segments
+            for i, seg in enumerate(segments):
+                if i > 0:
+                    combined_x.append(nan)
+                    for si in range(num_series):
+                        combined_series[si].append(nan)
+                start_x = cursor
+                x0 = seg["x"][0] if seg["x"] else 0
+                for xi in seg["x"]:
+                    combined_x.append(cursor + (xi - x0))
+                for si in range(num_series):
+                    if si < len(seg["series"]):
+                        combined_series[si].extend(seg["series"][si]["y"])
+                    else:
+                        combined_series[si].extend([nan] * len(seg["x"]))
+                end_x = cursor + seg["duration"]
+                segment_info.append({
+                    "graphId": seg["gid"],
+                    "name": seg["name"],
+                    "startX": start_x,
+                    "endX": end_x,
+                })
+                cursor = end_x + gap
+
+        # Compute bounds (ignoring NaN)
+        valid_x = [v for v in combined_x if v == v]
+        if not valid_x:
+            return "{}"
+        xmin = valid_x[0]
+        xmax = valid_x[-1]
+        ymin = float("inf")
+        ymax = float("-inf")
+
+        # Downsample if needed
+        n = len(combined_x)
+        if n > max_points:
+            # Build index list preserving NaN separators
+            nan_indices = set()
+            data_indices = []
+            for idx_i in range(n):
+                if combined_x[idx_i] != combined_x[idx_i]:
+                    nan_indices.add(idx_i)
+                else:
+                    data_indices.append(idx_i)
+            # Subsample data indices
+            data_n = len(data_indices)
+            target = max_points - len(nan_indices)
+            if target < 2:
+                target = 2
+            if data_n > target:
+                step = data_n / target
+                sampled = [data_indices[int(i * step)] for i in range(target)]
+                if sampled[-1] != data_indices[-1]:
+                    sampled.append(data_indices[-1])
+            else:
+                sampled = data_indices
+            # Combine NaN indices and sampled data indices, sorted
+            keep = sorted(set(sampled) | nan_indices)
+            dx = [combined_x[i] for i in keep]
+            dy_lists = [[combined_series[si][i] for i in keep]
+                        for si in range(num_series)]
+        else:
+            dx = combined_x
+            dy_lists = [combined_series[si] for si in range(num_series)]
+
+        series_out = []
+        for si in range(num_series):
+            dy = dy_lists[si]
+            s_def = segments[0]["series"][si] if si < len(segments[0]["series"]) else {}
+            for v in dy:
+                if v == v:
+                    if v < ymin:
+                        ymin = v
+                    if v > ymax:
+                        ymax = v
+            color = self._CHART_COLORS[si % len(self._CHART_COLORS)]
+            ft = s_def.get("_field_type", "numeric")
+            series_out.append({
+                "y": dy,
+                "name": s_def.get("name", ""),
+                "unit": s_def.get("unit", ""),
+                "color": color,
+                "chartType": "step" if ft in ("enum", "flag") else "line",
+            })
+
+        if ymin == float("inf"):
+            ymin, ymax = 0, 1
+        yr = ymax - ymin
+        if yr == 0:
+            yr = 1
+        ymin -= yr * 0.02
+        ymax += yr * 0.02
+
+        return json.dumps({
+            "x": dx,
+            "series": series_out,
+            "xmin": xmin, "xmax": xmax,
+            "ymin": ymin, "ymax": ymax,
+            "t0": segments[0]["t0"],
+            "segments": segment_info,
         })
 
     @Slot(str, str, str, result=str)

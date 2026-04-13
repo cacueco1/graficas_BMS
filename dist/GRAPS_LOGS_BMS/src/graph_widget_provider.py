@@ -8,6 +8,7 @@ bar, area, step, moving_avg, trend), and nearest-point lookup.
 """
 
 import json
+import os
 import html
 import numpy as np
 from PySide6.QtCore import QObject, Slot, QSize, Qt
@@ -89,15 +90,50 @@ def _plot_data(pw, x, y, color, name, graph_type, bg_color):
         pw.plot(xa, ya, pen=pen, name=name)
 
 
+class _TimestampAxisItem(pg.AxisItem):
+    """Custom axis that shows DDD:HH:MM:SS timestamps instead of seconds offset."""
+
+    def __init__(self, t0: float, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._t0 = t0
+
+    def tickStrings(self, values, scale, spacing):
+        result = []
+        for v in values:
+            total = self._t0 + v
+            days = int(total // 86400)
+            rem = total % 86400
+            hh = int(rem // 3600)
+            rem %= 3600
+            mm = int(rem // 60)
+            ss = rem % 60
+            s_int = int(ss)
+            frac = int((ss - s_int) * 1000)
+            if days > 0:
+                result.append(f"{days}d {hh:02d}:{mm:02d}:{s_int:02d}.{frac:03d}")
+            else:
+                result.append(f"{hh:02d}:{mm:02d}:{s_int:02d}.{frac:03d}")
+        return result
+
+
 def _render_plot(graph_manager, graph_ids, bg_color, grid_color,
                  line_color, text_color, title, w=800, h=500,
                  show_grid=True, graph_type="line",
                  xmin=None, xmax=None, ymin=None, ymax=None,
-                 x_label="", y_label=""):
+                 x_label="", y_label="", x_axis_mode=0):
     """Render one or more graph_ids into a single PlotWidget → QPixmap.
     Supports zoom via xmin/xmax/ymin/ymax and multiple graph_types."""
     pg.setConfigOptions(antialias=True)
-    pw = pg.PlotWidget()
+
+    # Use custom timestamp axis when mode=1
+    if x_axis_mode == 1:
+        t0 = 0.0
+        if len(graph_ids) == 1:
+            t0 = graph_manager.getGraphT0(graph_ids[0])
+        ts_axis = _TimestampAxisItem(t0, orientation="bottom")
+        pw = pg.PlotWidget(axisItems={"bottom": ts_axis})
+    else:
+        pw = pg.PlotWidget()
     pw.setBackground(bg_color)
 
     # Add padding so axis labels aren't clipped
@@ -220,6 +256,7 @@ class GraphImageProvider(QQuickImageProvider):
         zoom_str   = parts[7] if len(parts) > 7 else "none"
         x_label    = parts[8].replace("_", " ") if len(parts) > 8 and parts[8] != "nolabel" else ""
         y_label    = parts[9].replace("_", " ") if len(parts) > 9 and parts[9] != "nolabel" else ""
+        x_axis_mode = int(parts[10]) if len(parts) > 10 and parts[10].isdigit() else 0
 
         title = title.replace("_", " ")
         graph_ids = graph_ids_str.split("+") if "+" in graph_ids_str else [graph_ids_str]
@@ -247,7 +284,8 @@ class GraphImageProvider(QQuickImageProvider):
                 bg_color, grid_color, line_color, text_color, title, w, h,
                 graph_type=graph_type,
                 xmin=xmin, xmax=xmax, ymin=ymin, ymax=ymax,
-                x_label=x_label, y_label=y_label
+                x_label=x_label, y_label=y_label,
+                x_axis_mode=x_axis_mode
             )
             _plot_margins[graph_ids_str] = margins
             return pixmap
@@ -455,3 +493,116 @@ class GraphWidgetProvider(QObject):
             QGuiApplication.clipboard().setPixmap(pixmap)
         except Exception as e:
             print(f"Clipboard error: {e}")
+
+    @Slot(str, str, result=str)
+    def exportAllDecodedCsv(self, graph_id: str, save_path: str) -> str:
+        """Export ALL decoded 1553 parameters to a single CSV.
+        Returns '' on success or error message."""
+        try:
+            gm = self._graph_manager
+            meta = gm._meta.get(graph_id, {})
+            log_file = meta.get("log_file", "")
+            if not log_file or not os.path.exists(log_file):
+                return "Log file not found"
+
+            # Get all available decoded columns
+            raw_cols = gm._get_1553_columns(log_file)
+            if not raw_cols:
+                return "No decoded columns found"
+
+            all_indices = [c["index"] for c in raw_cols]
+            col_names = [c["name"] for c in raw_cols]
+            col_units = [c.get("unit", "") for c in raw_cols]
+
+            # Load data for ALL columns in a single pass
+            data = gm._load_1553_data(log_file, all_indices)
+            x = data.get("x", [])
+            series = data.get("series", [])
+            y = data.get("y", [])
+
+            if not x:
+                return "No data"
+
+            with open(save_path, "w", encoding="utf-8") as f:
+                # Header row: names
+                headers = ["Time (s)"] + [
+                    f"{n} ({u})" if u else n
+                    for n, u in zip(col_names, col_units)
+                ]
+                f.write(",".join(headers) + "\n")
+
+                # Data rows
+                if series and len(series) > 1:
+                    for ri in range(len(x)):
+                        row = [str(x[ri])]
+                        for s in series:
+                            sy = s.get("y", [])
+                            row.append(str(sy[ri]) if ri < len(sy) else "")
+                        f.write(",".join(row) + "\n")
+                elif y:
+                    for xi, yi in zip(x, y):
+                        f.write(f"{xi},{yi}\n")
+
+            return ""
+        except Exception as e:
+            return str(e)
+
+    @Slot(str, result=str)
+    def getAllDecodedStats(self, graph_id: str) -> str:
+        """Compute stats for ALL decoded 1553 parameters.
+        Returns JSON array of {name, unit, min, max, mean, std, count}."""
+        try:
+            gm = self._graph_manager
+            meta = gm._meta.get(graph_id, {})
+            log_file = meta.get("log_file", "")
+            if not log_file or not os.path.exists(log_file):
+                return "[]"
+
+            raw_cols = gm._get_1553_columns(log_file)
+            if not raw_cols:
+                return "[]"
+
+            all_indices = [c["index"] for c in raw_cols]
+            data = gm._load_1553_data(log_file, all_indices)
+            x = data.get("x", [])
+            series = data.get("series", [])
+            y = data.get("y", [])
+
+            if not x:
+                return "[]"
+
+            results = []
+            if series and len(series) > 1:
+                for ci, s in enumerate(series):
+                    sy = np.array(s.get("y", []), dtype=float)
+                    valid = sy[~np.isnan(sy)]
+                    if len(valid) == 0:
+                        continue
+                    col = raw_cols[ci] if ci < len(raw_cols) else {}
+                    results.append({
+                        "name": col.get("name", f"Col {ci}"),
+                        "unit": col.get("unit", ""),
+                        "min": round(float(valid.min()), 4),
+                        "max": round(float(valid.max()), 4),
+                        "mean": round(float(valid.mean()), 4),
+                        "std": round(float(valid.std()), 4),
+                        "count": int(len(valid)),
+                    })
+            elif y:
+                ya = np.array(y, dtype=float)
+                valid = ya[~np.isnan(ya)]
+                if len(valid) > 0:
+                    col = raw_cols[0] if raw_cols else {}
+                    results.append({
+                        "name": col.get("name", "Value"),
+                        "unit": col.get("unit", ""),
+                        "min": round(float(valid.min()), 4),
+                        "max": round(float(valid.max()), 4),
+                        "mean": round(float(valid.mean()), 4),
+                        "std": round(float(valid.std()), 4),
+                        "count": int(len(valid)),
+                    })
+
+            return json.dumps(results)
+        except Exception as e:
+            return "[]"
