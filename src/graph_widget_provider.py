@@ -86,6 +86,13 @@ def _plot_data(pw, x, y, color, name, graph_type, bg_color):
         trend_y = np.polyval(coeffs, xa)
         trend_name = (name + " Trend") if name else "Trend"
         pw.plot(xa, trend_y, pen=pg.mkPen(color=color, width=3), name=trend_name)
+    elif graph_type == "trend_linear":
+        pw.plot(xa, ya, pen=pg.mkPen(color=color, width=1, style=Qt.DashLine), name=name)
+        coeffs = np.polyfit(xa, ya, 1)
+        trend_y = np.polyval(coeffs, xa)
+        slope = coeffs[0]
+        trend_name = (name + " Lineal") if name else "Lineal"
+        pw.plot(xa, trend_y, pen=pg.mkPen(color=color, width=3), name=trend_name)
     else:  # "line" (default)
         pw.plot(xa, ya, pen=pen, name=name)
 

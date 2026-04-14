@@ -1,6 +1,6 @@
 {
     "language": "es",
-    "theme": "light",
+    "theme": "dark",
     "graphs": [
         "ac786b74",
         "32434f24",
@@ -15,6 +15,6 @@
         "019392ca",
         "a60f74ee"
     ],
-    "accentColor": "#6366f1",
+    "accentColor": "#3b82f6",
     "split2Layout": "stacked"
 }

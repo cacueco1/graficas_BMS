@@ -58,6 +58,9 @@ class GraphManager(QObject):
             meta["format"] = "1553"
         elif self._is_com_log(log_file):
             meta["format"] = "com"
+            sub = self._detect_com_subtype(log_file)
+            if sub:
+                meta["com_subtype"] = sub
         self._meta[graph_id] = meta
         self._save_meta()
         self._settings.addGraph(graph_id)
@@ -77,6 +80,9 @@ class GraphManager(QObject):
             meta["format"] = "1553"
         elif self._is_com_log(log_file):
             meta["format"] = "com"
+            sub = self._detect_com_subtype(log_file)
+            if sub:
+                meta["com_subtype"] = sub
         self._meta[graph_id] = meta
         self._save_meta()
         self._settings.addGraph(graph_id)
@@ -98,6 +104,9 @@ class GraphManager(QObject):
             meta["format"] = "1553"
         elif self._is_com_log(log_file):
             meta["format"] = "com"
+            sub = self._detect_com_subtype(log_file)
+            if sub:
+                meta["com_subtype"] = sub
         self._meta[graph_id] = meta
         self._save_meta()
         self._settings.addGraph(graph_id)
@@ -163,6 +172,7 @@ class GraphManager(QObject):
             "log_file": meta.get("log_file", ""),
             "created_at": meta.get("created_at", ""),
             "format": meta.get("format", ""),
+            "com_subtype": meta.get("com_subtype", ""),
         }
 
     @Slot(str, result=float)
@@ -261,6 +271,40 @@ class GraphManager(QObject):
                 return first_line.startswith("=~=~=~=") and "MobaXterm log" in first_line
         except Exception:
             return False
+
+    def _detect_com_subtype(self, filepath: str) -> str:
+        """Detect COM log subtype: 'com14', 'com15', or '' (generic).
+        COM14 = step-current data, COM15 = BMS monitoring data."""
+        fname = os.path.basename(filepath).upper()
+        if "COM14" in fname:
+            return "com14"
+        if "COM15" in fname:
+            return "com15"
+        # Fallback: scan content for BMS-specific patterns
+        try:
+            with open(filepath, "r", encoding="utf-8") as f:
+                for i, line in enumerate(f):
+                    if i > 200:
+                        break
+                    if "Cell_Id;Voltage(mV);Current(mA)" in line:
+                        return "com14"
+                    if any(p in line for p in (
+                        "C2C established successfully",
+                        "P2C established successfully",
+                        "RECALIBRATION",
+                        "Update parameters",
+                        "Obtained new Q",
+                        "Write new Q on SRAM",
+                    )):
+                        return "com15"
+        except Exception:
+            pass
+        return ""
+
+    @Slot(str, result=str)
+    def getComSubtype(self, filepath: str) -> str:
+        """Public slot for QML to check COM log subtype."""
+        return self._detect_com_subtype(filepath)
 
     def _get_com_columns(self, filepath: str):
         """Scan a MobaXterm COM log to discover all graphable data series.
@@ -4009,3 +4053,470 @@ class GraphManager(QObject):
         except Exception:
             pass
         return result
+
+    # ═══════════════════════════════════════════════════════
+    #  CHARTS TAB — ADVANCED ANALYSIS METHODS
+    # ═══════════════════════════════════════════════════════
+
+    @Slot(str, str, result=str)
+    def correlate1553Series(self, graph_id: str, columns_json: str) -> str:
+        """Compute Pearson correlation matrix between selected series.
+        Returns JSON: {matrix: [[r]], names: [str], scatter: [{x:[], y:[], nx, ny}]}
+        scatter contains pairs for the first 6 combinations."""
+        meta = self._meta.get(graph_id, {})
+        log_file = meta.get("log_file", "")
+        if not log_file:
+            return json.dumps({"matrix": [], "names": [], "scatter": []})
+        cols = json.loads(columns_json)
+        if len(cols) < 2:
+            return json.dumps({"matrix": [], "names": [], "scatter": [], "error": "min_2_series"})
+        data = self._load_1553_data(log_file, cols)
+        raw_series = data.get("series", [])
+        # Filter to numeric series only
+        series = [s for s in raw_series if s.get("_field_type", "numeric") not in ("enum", "flag")]
+        if len(series) < 2:
+            return json.dumps({"matrix": [], "names": [], "scatter": [], "error": "min_2_numeric"})
+        names = [s["name"] for s in series]
+        n = min(len(data.get("x", [])), *(len(s["y"]) for s in series))
+        # Build aligned arrays
+        arrays = []
+        for s in series:
+            arrays.append(s["y"][:n])
+        # Pearson correlation
+        import math
+        k = len(series)
+        matrix = [[0.0] * k for _ in range(k)]
+        for i in range(k):
+            matrix[i][i] = 1.0
+            for j in range(i + 1, k):
+                ai, aj = arrays[i], arrays[j]
+                # Compute on valid pairs only
+                pairs = [(ai[p], aj[p]) for p in range(n) if ai[p] == ai[p] and aj[p] == aj[p]]
+                if len(pairs) < 3:
+                    continue
+                mx = sum(a for a, _ in pairs) / len(pairs)
+                my = sum(b for _, b in pairs) / len(pairs)
+                sxx = sum((a - mx) ** 2 for a, _ in pairs)
+                syy = sum((b - my) ** 2 for _, b in pairs)
+                sxy = sum((a - mx) * (b - my) for a, b in pairs)
+                denom = math.sqrt(sxx * syy)
+                r = sxy / denom if denom > 0 else 0.0
+                matrix[i][j] = round(r, 4)
+                matrix[j][i] = round(r, 4)
+        # Build scatter data for first 6 pairs
+        scatter = []
+        count = 0
+        for i in range(k):
+            if count >= 6:
+                break
+            for j in range(i + 1, k):
+                if count >= 6:
+                    break
+                ai, aj = arrays[i], arrays[j]
+                step = max(1, n // 500)  # downsample
+                sx, sy2 = [], []
+                for p in range(0, n, step):
+                    if ai[p] == ai[p] and aj[p] == aj[p]:
+                        sx.append(round(ai[p], 4))
+                        sy2.append(round(aj[p], 4))
+                scatter.append({"x": sx, "y": sy2, "nx": names[i], "ny": names[j],
+                                "r": matrix[i][j]})
+                count += 1
+        return json.dumps({"matrix": matrix, "names": names, "scatter": scatter})
+
+    @Slot(str, str, int, result=str)
+    def segmentedTrend1553(self, graph_id: str, columns_json: str,
+                           n_segments: int = 4) -> str:
+        """Compute piecewise linear trend for selected series.
+        Divides data into n_segments intervals, fits a line to each.
+        Returns JSON: {segments: [{start_x, end_x, slope, intercept, start_y, end_y, series_name}]}"""
+        meta = self._meta.get(graph_id, {})
+        log_file = meta.get("log_file", "")
+        if not log_file:
+            return json.dumps({"segments": []})
+        cols = json.loads(columns_json)
+        if not cols:
+            return json.dumps({"segments": []})
+        data = self._load_1553_data(log_file, cols)
+        x = data.get("x", [])
+        raw_series = data.get("series", [])
+        if not x:
+            return json.dumps({"segments": []})
+        n_segments = max(2, min(n_segments, 20))
+        all_segs = []
+        for s in raw_series:
+            if s.get("_field_type", "numeric") in ("enum", "flag"):
+                continue
+            sy = s.get("y", [])
+            n = min(len(x), len(sy))
+            if n < n_segments * 5:
+                continue
+            seg_size = n // n_segments
+            name = s.get("name", "")
+            for si in range(n_segments):
+                i0 = si * seg_size
+                i1 = (si + 1) * seg_size if si < n_segments - 1 else n
+                xs = x[i0:i1]
+                ys = sy[i0:i1]
+                # Filter NaN
+                pairs = [(xs[p], ys[p]) for p in range(len(xs)) if ys[p] == ys[p]]
+                if len(pairs) < 3:
+                    continue
+                mx = sum(a for a, _ in pairs) / len(pairs)
+                my = sum(b for _, b in pairs) / len(pairs)
+                sxx = sum((a - mx) ** 2 for a, _ in pairs)
+                sxy = sum((a - mx) * (b - my) for a, b in pairs)
+                slope = sxy / sxx if sxx > 0 else 0
+                intercept = my - slope * mx
+                sx = pairs[0][0]
+                ex = pairs[-1][0]
+                all_segs.append({
+                    "start_x": round(sx, 6), "end_x": round(ex, 6),
+                    "slope": round(slope, 6), "intercept": round(intercept, 4),
+                    "start_y": round(slope * sx + intercept, 4),
+                    "end_y": round(slope * ex + intercept, 4),
+                    "series_name": name,
+                })
+            # Only process first numeric series
+            break
+        return json.dumps({"segments": all_segs})
+
+    @Slot(str, str, str, float, float, float, float, result=str)
+    def export1553VisibleCsv(self, graph_id: str, columns_json: str,
+                              filepath: str,
+                              x_min: float, x_max: float,
+                              y_min: float, y_max: float) -> str:
+        """Export only the visible (zoomed) portion of chart data to CSV.
+        Returns '' on success or error string."""
+        try:
+            meta = self._meta.get(graph_id, {})
+            log_file = meta.get("log_file", "")
+            if not log_file:
+                return "No log file"
+            cols = json.loads(columns_json)
+            if not cols:
+                return "No columns"
+            data = self._load_1553_data(log_file, cols)
+            x = data.get("x", [])
+            series = data.get("series", [])
+            if not x:
+                return "No data"
+            os.makedirs(os.path.dirname(filepath), exist_ok=True)
+            with open(filepath, "w", encoding="utf-8", newline="") as f:
+                header = ["Time(s)"] + [s["name"] for s in series]
+                f.write(",".join(header) + "\n")
+                for i in range(len(x)):
+                    if x[i] < x_min or x[i] > x_max:
+                        continue
+                    row = [f"{x[i]:.6f}"]
+                    for s in series:
+                        y = s["y"]
+                        v = y[i] if i < len(y) else float("nan")
+                        row.append(f"{v}" if v == v else "")
+                    f.write(",".join(row) + "\n")
+            return ""
+        except Exception as e:
+            return str(e)
+
+    @Slot(str, str, str, result=str)
+    def generate1553HtmlReport(self, graph_id: str, columns_json: str,
+                                filepath: str) -> str:
+        """Generate a standalone HTML report with chart data, stats, and thresholds.
+        Returns '' on success or error string."""
+        try:
+            meta = self._meta.get(graph_id, {})
+            log_file = meta.get("log_file", "")
+            if not log_file:
+                return "No log file"
+            cols = json.loads(columns_json)
+            data = self._load_1553_data(log_file, cols)
+            x = data.get("x", [])
+            series = data.get("series", [])
+            if not x:
+                return "No data"
+            name = meta.get("name", graph_id)
+            thresholds_json = meta.get("thresholds", "[]")
+            # Compute stats per series
+            import math
+            stats = []
+            for s in series:
+                sy = s.get("y", [])
+                valid = [v for v in sy if v == v]
+                if not valid:
+                    stats.append({"name": s["name"], "count": 0})
+                    continue
+                mn = min(valid)
+                mx_v = max(valid)
+                avg = sum(valid) / len(valid)
+                variance = sum((v - avg) ** 2 for v in valid) / len(valid)
+                std = math.sqrt(variance) if variance > 0 else 0
+                stats.append({
+                    "name": s["name"], "unit": s.get("unit", ""),
+                    "count": len(valid), "min": round(mn, 4), "max": round(mx_v, 4),
+                    "mean": round(avg, 4), "std": round(std, 4),
+                    "range": round(mx_v - mn, 4),
+                })
+            # Build HTML
+            html_parts = [
+                "<!DOCTYPE html><html><head><meta charset='utf-8'>",
+                "<title>Informe - " + name + "</title>",
+                "<style>",
+                "body{font-family:Segoe UI,sans-serif;background:#1e1e2e;color:#e2e8f0;margin:20px}",
+                "h1{color:#06b6d4}h2{color:#7c3aed;border-bottom:1px solid #334155;padding-bottom:4px}",
+                "table{border-collapse:collapse;width:100%;margin:10px 0}",
+                "th,td{border:1px solid #334155;padding:6px 10px;text-align:right}",
+                "th{background:#282840;color:#06b6d4}",
+                "tr:nth-child(even){background:#1e293b}",
+                ".good{color:#22c55e}.warn{color:#f59e0b}.bad{color:#ef4444}",
+                ".meta{color:#94a3b8;font-size:0.9em}",
+                "canvas{background:#0f172a;border-radius:8px;margin:8px 0}",
+                "</style></head><body>",
+                f"<h1>📊 Informe: {name}</h1>",
+                f"<p class='meta'>Archivo: {os.path.basename(log_file)}<br>",
+                f"Generado: {__import__('datetime').datetime.now().strftime('%Y-%m-%d %H:%M:%S')}<br>",
+                f"Puntos de datos: {len(x)} | Series: {len(series)}</p>",
+            ]
+            # Stats table
+            html_parts.append("<h2>📈 Estadísticas por Serie</h2>")
+            html_parts.append("<table><tr><th>Serie</th><th>Unidad</th><th>N</th>"
+                              "<th>Mín</th><th>Máx</th><th>Media</th><th>Std</th><th>Rango</th></tr>")
+            for st in stats:
+                if st["count"] == 0:
+                    continue
+                html_parts.append(f"<tr><td style='text-align:left'>{st['name']}</td>"
+                                  f"<td>{st.get('unit','')}</td>"
+                                  f"<td>{st['count']}</td>"
+                                  f"<td>{st['min']}</td><td>{st['max']}</td>"
+                                  f"<td>{st['mean']}</td><td>{st['std']}</td>"
+                                  f"<td>{st['range']}</td></tr>")
+            html_parts.append("</table>")
+            # Threshold analysis
+            try:
+                th_list = json.loads(thresholds_json) if thresholds_json else []
+            except Exception:
+                th_list = []
+            if th_list:
+                html_parts.append("<h2>🔴 Cruces de Umbral</h2>")
+                for th in th_list:
+                    th_y = th.get("y", 0)
+                    th_label = th.get("label", "Límite")
+                    html_parts.append(f"<h3>{th_label} = {th_y}</h3>")
+                    # Check crossings for first series
+                    if series:
+                        sy = series[0]["y"]
+                        n = min(len(x), len(sy))
+                        crossings = []
+                        above = sy[0] > th_y if n > 0 and sy[0] == sy[0] else False
+                        for i in range(1, n):
+                            if sy[i] != sy[i]:
+                                continue
+                            now_above = sy[i] > th_y
+                            if now_above != above:
+                                crossings.append({"x": round(x[i], 4),
+                                                   "dir": "↑" if now_above else "↓",
+                                                   "val": round(sy[i], 4)})
+                                above = now_above
+                        if crossings:
+                            html_parts.append("<table><tr><th>Tiempo</th><th>Dir</th><th>Valor</th></tr>")
+                            for cr in crossings[:50]:
+                                html_parts.append(f"<tr><td>{cr['x']}</td>"
+                                                  f"<td>{cr['dir']}</td>"
+                                                  f"<td>{cr['val']}</td></tr>")
+                            html_parts.append("</table>")
+                            if len(crossings) > 50:
+                                html_parts.append(f"<p class='meta'>... +{len(crossings)-50} cruces más</p>")
+                        else:
+                            html_parts.append("<p class='meta'>Sin cruces detectados</p>")
+            # Inline chart (SVG polyline)
+            if x and series:
+                chart_w, chart_h = 900, 300
+                x_min_v, x_max_v = x[0], x[-1]
+                x_range = x_max_v - x_min_v if x_max_v > x_min_v else 1
+                chart_colors = ["#06b6d4", "#ef4444", "#22c55e", "#f59e0b", "#ec4899",
+                                "#8b5cf6", "#3b82f6", "#10b981"]
+                html_parts.append("<h2>📉 Gráfica</h2>")
+                html_parts.append(f"<svg width='{chart_w}' height='{chart_h}' "
+                                  f"style='background:#0f172a;border-radius:8px'>")
+                pad = 50
+                pw = chart_w - pad * 2
+                ph = chart_h - pad * 2
+                # Compute global y range
+                all_valid = []
+                for s in series:
+                    all_valid.extend(v for v in s["y"] if v == v)
+                if all_valid:
+                    gy_min = min(all_valid)
+                    gy_max = max(all_valid)
+                else:
+                    gy_min, gy_max = 0, 1
+                gy_range = gy_max - gy_min if gy_max > gy_min else 1
+                for si, s in enumerate(series):
+                    sy = s["y"]
+                    col = chart_colors[si % len(chart_colors)]
+                    step = max(1, len(x) // 1000)
+                    points = []
+                    for i in range(0, min(len(x), len(sy)), step):
+                        if sy[i] != sy[i]:
+                            continue
+                        px = pad + ((x[i] - x_min_v) / x_range) * pw
+                        py = pad + ph - ((sy[i] - gy_min) / gy_range) * ph
+                        points.append(f"{px:.1f},{py:.1f}")
+                    if points:
+                        html_parts.append(f"<polyline points='{' '.join(points)}' "
+                                          f"fill='none' stroke='{col}' stroke-width='1.5'/>")
+                        # Legend
+                        ly = pad + 14 * si
+                        html_parts.append(f"<rect x='{pad}' y='{ly}' width='10' height='10' "
+                                          f"fill='{col}'/>"
+                                          f"<text x='{pad+14}' y='{ly+9}' fill='#e2e8f0' "
+                                          f"font-size='10'>{s['name']}</text>")
+                html_parts.append("</svg>")
+            html_parts.append("<hr><p class='meta'>Generado por GRAPS_LOGS_BMS</p>")
+            html_parts.append("</body></html>")
+            os.makedirs(os.path.dirname(filepath), exist_ok=True)
+            with open(filepath, "w", encoding="utf-8") as f:
+                f.write("\n".join(html_parts))
+            return ""
+        except Exception as e:
+            return str(e)
+
+    @Slot(str, str, str, result=str)
+    def getThresholdCrossingsTable(self, graph_id: str, columns_json: str,
+                                    thresholds_json: str) -> str:
+        """Compute detailed threshold crossing table for all thresholds.
+        Returns JSON: {crossings: [{threshold_label, threshold_y, series_name,
+            time, direction, value, duration_above, duration_below, max_exceedance}]}"""
+        meta = self._meta.get(graph_id, {})
+        log_file = meta.get("log_file", "")
+        if not log_file:
+            return json.dumps({"crossings": [], "summary": []})
+        cols = json.loads(columns_json)
+        data = self._load_1553_data(log_file, cols)
+        x = data.get("x", [])
+        series = data.get("series", [])
+        try:
+            th_list = json.loads(thresholds_json) if thresholds_json else []
+        except Exception:
+            th_list = []
+        if not x or not th_list:
+            return json.dumps({"crossings": [], "summary": []})
+        all_crossings = []
+        summaries = []
+        for th in th_list:
+            th_y = th.get("y", 0)
+            th_label = th.get("label", "Límite")
+            th_color = th.get("color", "#ef4444")
+            for s in series:
+                if s.get("_field_type", "numeric") in ("enum", "flag"):
+                    continue
+                sy = s.get("y", [])
+                n = min(len(x), len(sy))
+                if n < 2:
+                    continue
+                name = s.get("name", "")
+                above = False
+                cross_count = 0
+                time_above = 0.0
+                time_below = 0.0
+                max_exceed = 0.0
+                last_cross_x = x[0]
+                # Init above/below
+                for i in range(n):
+                    if sy[i] == sy[i]:
+                        above = sy[i] > th_y
+                        last_cross_x = x[i]
+                        break
+                for i in range(1, n):
+                    if sy[i] != sy[i]:
+                        continue
+                    now_above = sy[i] > th_y
+                    dt = x[i] - x[max(0, i - 1)]
+                    if above:
+                        time_above += dt
+                        exceed = sy[i] - th_y
+                        if exceed > max_exceed:
+                            max_exceed = exceed
+                    else:
+                        time_below += dt
+                    if now_above != above:
+                        cross_count += 1
+                        all_crossings.append({
+                            "threshold_label": th_label,
+                            "threshold_y": round(th_y, 4),
+                            "threshold_color": th_color,
+                            "series_name": name,
+                            "time": round(x[i], 4),
+                            "direction": "up" if now_above else "down",
+                            "value": round(sy[i], 4),
+                        })
+                        above = now_above
+                summaries.append({
+                    "threshold_label": th_label,
+                    "threshold_y": round(th_y, 4),
+                    "series_name": name,
+                    "total_crossings": cross_count,
+                    "time_above": round(time_above, 2),
+                    "time_below": round(time_below, 2),
+                    "max_exceedance": round(max_exceed, 4),
+                })
+                break  # only first numeric series per threshold
+        return json.dumps({"crossings": all_crossings, "summary": summaries})
+
+    @Slot(str, str, result=str)
+    def getEnhancedCycleStats(self, graph_id: str, columns_json: str) -> str:
+        """Enhanced cycle analysis with per-cycle statistics and degradation rate.
+        Returns JSON: {cycles: [{idx, start_x, end_x, duration, vmin, vmax, delta,
+            mean, energy_proxy}], degradation_rate, trend_slope, name, unit}"""
+        raw = self.detect1553Cycles(graph_id, columns_json)
+        base = json.loads(raw)
+        cycles = base.get("cycles", [])
+        if not cycles:
+            return raw
+        meta = self._meta.get(graph_id, {})
+        log_file = meta.get("log_file", "")
+        cols = json.loads(columns_json)
+        data = self._load_1553_data(log_file, cols)
+        x = data.get("x", [])
+        raw_series = data.get("series", [])
+        series = None
+        for s in raw_series:
+            if s.get("_field_type", "numeric") not in ("enum", "flag"):
+                series = s
+                break
+        if not series:
+            return raw
+        sy = series["y"]
+        n = min(len(x), len(sy))
+        # Enhance each cycle with mean + energy proxy
+        for c in cycles:
+            sx, ex = c["start_x"], c["end_x"]
+            vals = [sy[i] for i in range(n)
+                    if sx <= x[i] <= ex and sy[i] == sy[i]]
+            if vals:
+                c["mean"] = round(sum(vals) / len(vals), 4)
+                # energy proxy: integral approximation (area under curve)
+                c["energy_proxy"] = round(c["mean"] * c["duration"], 2)
+            else:
+                c["mean"] = 0
+                c["energy_proxy"] = 0
+        # Compute degradation rate (slope of peak values across cycles)
+        if len(cycles) >= 2:
+            peaks = [(c["idx"], c["vmax"]) for c in cycles]
+            n_c = len(peaks)
+            mx = sum(p[0] for p in peaks) / n_c
+            my = sum(p[1] for p in peaks) / n_c
+            sxx = sum((p[0] - mx) ** 2 for p in peaks)
+            sxy = sum((p[0] - mx) * (p[1] - my) for p in peaks)
+            trend_slope = sxy / sxx if sxx > 0 else 0
+            # Degradation rate as % change per cycle
+            if peaks[0][1] != 0:
+                degradation = (trend_slope / peaks[0][1]) * 100
+            else:
+                degradation = 0
+        else:
+            trend_slope = 0
+            degradation = 0
+        base["cycles"] = cycles
+        base["degradation_rate"] = round(degradation, 4)
+        base["trend_slope"] = round(trend_slope, 6)
+        return json.dumps(base)
