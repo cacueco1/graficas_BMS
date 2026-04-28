@@ -3603,11 +3603,11 @@ class GraphManager(QObject):
         n = len(paired_x)
         if n < 2:
             return "{}"
-        # Downsample for rendering (max 4000 points)
-        if n > 4000:
-            step = n / 4000
-            dx = [paired_x[int(i * step)] for i in range(4000)]
-            dy = [paired_y[int(i * step)] for i in range(4000)]
+        # Downsample for rendering (max 10000 points)
+        if n > 10000:
+            step = n / 10000
+            dx = [paired_x[int(i * step)] for i in range(10000)]
+            dy = [paired_y[int(i * step)] for i in range(10000)]
         else:
             dx, dy = paired_x, paired_y
         # Linear regression
@@ -3641,7 +3641,7 @@ class GraphManager(QObject):
 
     @Slot(str, str, int, result=str)
     def get1553ChartData(self, graph_id: str, columns_json: str,
-                         max_points: int = 4000):
+                         max_points: int = 10000):
         """Return chart data for QML Canvas rendering.
         Downsamples to max_points for smooth rendering.
         Returns JSON: {x:[], series:[{y:[], name, unit, color}],
@@ -4058,72 +4058,6 @@ class GraphManager(QObject):
     #  CHARTS TAB — ADVANCED ANALYSIS METHODS
     # ═══════════════════════════════════════════════════════
 
-    @Slot(str, str, result=str)
-    def correlate1553Series(self, graph_id: str, columns_json: str) -> str:
-        """Compute Pearson correlation matrix between selected series.
-        Returns JSON: {matrix: [[r]], names: [str], scatter: [{x:[], y:[], nx, ny}]}
-        scatter contains pairs for the first 6 combinations."""
-        meta = self._meta.get(graph_id, {})
-        log_file = meta.get("log_file", "")
-        if not log_file:
-            return json.dumps({"matrix": [], "names": [], "scatter": []})
-        cols = json.loads(columns_json)
-        if len(cols) < 2:
-            return json.dumps({"matrix": [], "names": [], "scatter": [], "error": "min_2_series"})
-        data = self._load_1553_data(log_file, cols)
-        raw_series = data.get("series", [])
-        # Filter to numeric series only
-        series = [s for s in raw_series if s.get("_field_type", "numeric") not in ("enum", "flag")]
-        if len(series) < 2:
-            return json.dumps({"matrix": [], "names": [], "scatter": [], "error": "min_2_numeric"})
-        names = [s["name"] for s in series]
-        n = min(len(data.get("x", [])), *(len(s["y"]) for s in series))
-        # Build aligned arrays
-        arrays = []
-        for s in series:
-            arrays.append(s["y"][:n])
-        # Pearson correlation
-        import math
-        k = len(series)
-        matrix = [[0.0] * k for _ in range(k)]
-        for i in range(k):
-            matrix[i][i] = 1.0
-            for j in range(i + 1, k):
-                ai, aj = arrays[i], arrays[j]
-                # Compute on valid pairs only
-                pairs = [(ai[p], aj[p]) for p in range(n) if ai[p] == ai[p] and aj[p] == aj[p]]
-                if len(pairs) < 3:
-                    continue
-                mx = sum(a for a, _ in pairs) / len(pairs)
-                my = sum(b for _, b in pairs) / len(pairs)
-                sxx = sum((a - mx) ** 2 for a, _ in pairs)
-                syy = sum((b - my) ** 2 for _, b in pairs)
-                sxy = sum((a - mx) * (b - my) for a, b in pairs)
-                denom = math.sqrt(sxx * syy)
-                r = sxy / denom if denom > 0 else 0.0
-                matrix[i][j] = round(r, 4)
-                matrix[j][i] = round(r, 4)
-        # Build scatter data for first 6 pairs
-        scatter = []
-        count = 0
-        for i in range(k):
-            if count >= 6:
-                break
-            for j in range(i + 1, k):
-                if count >= 6:
-                    break
-                ai, aj = arrays[i], arrays[j]
-                step = max(1, n // 500)  # downsample
-                sx, sy2 = [], []
-                for p in range(0, n, step):
-                    if ai[p] == ai[p] and aj[p] == aj[p]:
-                        sx.append(round(ai[p], 4))
-                        sy2.append(round(aj[p], 4))
-                scatter.append({"x": sx, "y": sy2, "nx": names[i], "ny": names[j],
-                                "r": matrix[i][j]})
-                count += 1
-        return json.dumps({"matrix": matrix, "names": names, "scatter": scatter})
-
     @Slot(str, str, int, result=str)
     def segmentedTrend1553(self, graph_id: str, columns_json: str,
                            n_segments: int = 4) -> str:
@@ -4520,3 +4454,1063 @@ class GraphManager(QObject):
         base["degradation_rate"] = round(degradation, 4)
         base["trend_slope"] = round(trend_slope, 6)
         return json.dumps(base)
+
+    # ═══════════════════════════════════════════════════════════
+    #  BMS Charts — dynamic analysis charts from .raw data
+    # ═══════════════════════════════════════════════════════════
+
+    def _load_bms_full(self, graph_id: str):
+        """Load ALL battery module + HK data for BMS charts. Cached."""
+        cache = getattr(self, "_bms_full_cache", None)
+        if cache and cache.get("graph_id") == graph_id:
+            return cache
+
+        meta = self._meta.get(graph_id, {})
+        filepath = meta.get("log_file", "")
+        if not filepath:
+            return None
+
+        bat = self._ICD_BAT_MODULE
+        n_cells = bat["n_modules"]
+        fields = bat["fields"]
+
+        # Per-cell keys used by the unified BMS chart pipeline. Base keys come
+        # from the 1553 BAT_MODULE ICD; COM15 logs add firmware-reported
+        # filtered params (r0, r, c, q).
+        _base_cell_keys = [f["name"].lower() for f in fields]
+        _extra_cell_keys = ["r0", "r_mohm", "c_mf", "q_cell"]
+        _all_cell_keys = _base_cell_keys + _extra_cell_keys
+
+        times = []
+        cells = {i: {k: [] for k in _all_cell_keys} for i in range(n_cells)}
+        hk_times = []
+        hk_domain = []
+        hk_balance = []
+        t0 = None
+        bat_buf = {}
+        bat_time = None
+
+        is_com15 = (self._is_com_log(filepath)
+                    and self._detect_com_subtype(filepath) == "com15")
+
+        if is_com15:
+            c2c_events: list = []
+            p2c_events: list = []
+            recal_events: list = []
+            newq_events: list = []
+
+            # Each "frame" = one Update-parameters cycle. We coalesce per-cell
+            # samples that share the same timestamp (or are close in time)
+            # into a single frame index.
+            frame_map: dict = {}   # ts_float -> frame index
+            frame_cells: list = []  # [{cid: {key: val}}, ...]
+            frame_times_abs: list = []
+
+            def _frame_for(ts: float) -> int:
+                # Match by exact timestamp second; each second = new frame
+                idx = frame_map.get(ts)
+                if idx is None:
+                    idx = len(frame_times_abs)
+                    frame_map[ts] = idx
+                    frame_times_abs.append(ts)
+                    frame_cells.append({})
+                return idx
+
+            def _set_cell(fr: int, cid: int, key: str, val: float):
+                d = frame_cells[fr].setdefault(cid, {})
+                d[key] = val
+
+            try:
+                current_ts = None
+                prev_text = ""
+                with open(filepath, "r", encoding="utf-8", errors="replace") as f:
+                    for raw_line in f:
+                        line = raw_line.strip()
+                        if not line:
+                            continue
+                        # Standalone timestamp marker
+                        if (line.startswith("[") and line.endswith("]")
+                                and len(line) == 21):
+                            try:
+                                current_ts = self._parse_com_timestamp(line)
+                            except (ValueError, IndexError):
+                                pass
+                            continue
+                        # Inline timestamp
+                        ts_match = re.match(
+                            r'\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]\s*(.*)',
+                            line)
+                        if ts_match:
+                            try:
+                                current_ts = self._parse_com_timestamp(
+                                    ts_match.group(1))
+                            except (ValueError, IndexError):
+                                pass
+                            line = ts_match.group(2).strip()
+                            if not line:
+                                continue
+                        if current_ts is None:
+                            continue
+
+                        # ── Events ──
+                        if "C2C established successfully" in line:
+                            # "... Injected Cell ID; N; Voltage (mV); V1; Sinked Cell ID; M; Voltage (mV); V2"
+                            m_inj = re.search(
+                                r'Injected\s+Cell\s+ID\s*;\s*(\d+)', line)
+                            m_sink = re.search(
+                                r'Sinked\s+Cell\s+ID\s*;\s*(\d+)', line)
+                            if m_inj:
+                                c2c_events.append({
+                                    "t": current_ts,
+                                    "cell_inj": int(m_inj.group(1)),
+                                    "cell_sink": (int(m_sink.group(1))
+                                                  if m_sink else 0),
+                                })
+                        elif "P2C established successfully" in line:
+                            m_inj = re.search(
+                                r'Cell\s+ID\s*;\s*(\d+)', line)
+                            if m_inj:
+                                p2c_events.append({
+                                    "t": current_ts,
+                                    "cell_inj": int(m_inj.group(1)),
+                                })
+                        elif "RECALIBRATION" in line:
+                            recal_events.append(current_ts)
+                        elif "Obtained new Q" in line:
+                            newq_events.append(current_ts)
+
+                        # ── Per-cell Temperature ──
+                        tm = re.search(
+                            r'Cell ID \[\d+-\d+\];\s*(\d+);\s*Temperature \(C\);\s*(-?[\d.]+)',
+                            line)
+                        if tm:
+                            cid = int(tm.group(1)) - 1
+                            if 0 <= cid < n_cells:
+                                fr = _frame_for(current_ts)
+                                _set_cell(fr, cid, "temperature",
+                                          float(tm.group(2)))
+                            continue
+
+                        # ── Per-cell SOC / SOH C / SOH R ──
+                        cm = re.match(
+                            r'Cell ID\s*;\s*(\d+)\s*;'
+                            r'\s*SOC \(%\)\s*;\s*([\d.]+)\s*;'
+                            r'\s*SOH C \(%\)\s*;\s*([\d.]+)\s*;'
+                            r'\s*SOH R \(%\)\s*;\s*([\d.]+)',
+                            line)
+                        if cm:
+                            cid = int(cm.group(1)) - 1
+                            if 0 <= cid < n_cells:
+                                fr = _frame_for(current_ts)
+                                _set_cell(fr, cid, "soc", float(cm.group(2)))
+                                _set_cell(fr, cid, "sohc", float(cm.group(3)))
+                                _set_cell(fr, cid, "sohr", float(cm.group(4)))
+                            continue
+
+                        # ── Per-cell R0 / R / C (firmware filtered) ──
+                        pm = re.match(
+                            r'Cell ID\s*;\s*(\d+)\s*;'
+                            r'\s*R0 \(mOhm\)\s*;\s*([\d.]+)\s*;'
+                            r'\s*R \(mOhm\)\s*;\s*([\d.]+)\s*;'
+                            r'\s*C \(mF\)\s*;\s*([\d.]+)',
+                            line)
+                        if pm:
+                            cid = int(pm.group(1)) - 1
+                            if 0 <= cid < n_cells:
+                                fr = _frame_for(current_ts)
+                                _set_cell(fr, cid, "r0", float(pm.group(2)))
+                                _set_cell(fr, cid, "r_mohm", float(pm.group(3)))
+                                _set_cell(fr, cid, "c_mf", float(pm.group(4)))
+                            continue
+
+                        # ── Per-cell Q ──
+                        qm = re.match(
+                            r'Cell ID\s*;\s*(\d+)\s*;\s*Q\s*;\s*([\d.]+)',
+                            line)
+                        if qm:
+                            cid = int(qm.group(1)) - 1
+                            if 0 <= cid < n_cells:
+                                fr = _frame_for(current_ts)
+                                _set_cell(fr, cid, "q_cell",
+                                          float(qm.group(2)))
+                            continue
+            except Exception:
+                pass
+
+            nan = float("nan")
+            if frame_times_abs:
+                t0 = frame_times_abs[0]
+                for i, t_abs in enumerate(frame_times_abs):
+                    times.append(t_abs - t0)
+                    fc = frame_cells[i]
+                    for ci in range(n_cells):
+                        fd = fc.get(ci, {})
+                        for k in _all_cell_keys:
+                            cells[ci][k].append(fd.get(k, nan))
+
+            result = {
+                "graph_id": graph_id,
+                "times": times,
+                "t0": t0 or 0,
+                "cells": cells,
+                "hk_times": hk_times,
+                "hk_domain": hk_domain,
+                "hk_balance": hk_balance,
+                "is_com15": True,
+                "c2c_events": c2c_events,
+                "p2c_events": p2c_events,
+                "recal_events": recal_events,
+                "newq_events": newq_events,
+            }
+            self._bms_full_cache = result
+            return result
+
+        is_raw = self._is_1553_raw(filepath)
+
+        if is_raw:
+            c1553 = getattr(self, "_1553_cache", None)
+            cached_records = c1553.get("records") if c1553 else None
+
+            if cached_records:
+                record_iter = (
+                    (rec["time"], rec["cw"], rec.get("words_int", []))
+                    for rec in cached_records
+                    if rec.get("cw") is not None
+                )
+            else:
+                record_iter = self._iter_raw_file_records(filepath)
+
+            for time_s, cw, words in record_iter:
+                sa = cw["sa"]
+                tr = cw["tr"]
+
+                # HK Telemetry (SA=3, T)
+                if sa == 3 and tr == "T" and len(words) >= 6:
+                    domain = self._extract_1553_bits(words, 2, 2)
+                    balance = self._extract_1553_bits(words, 27, 2)
+                    if t0 is None:
+                        t0 = time_s
+                    hk_times.append(time_s - t0)
+                    hk_domain.append(domain)
+                    hk_balance.append(balance)
+
+                # Battery Module accumulation
+                if tr == "T" and sa in bat["sas"]:
+                    if sa == bat["code_sa"] and words and words[0] == bat["code"]:
+                        bat_buf = {sa: words}
+                        bat_time = time_s
+                    elif bat_buf:
+                        bat_buf[sa] = words
+
+                    if len(bat_buf) == len(bat["sas"]):
+                        payload = bat_buf[bat["sas"][0]][1:]
+                        for s in bat["sas"][1:]:
+                            payload.extend(bat_buf.get(s, []))
+                        if t0 is None:
+                            t0 = bat_time
+                        times.append(bat_time - t0)
+                        for ci in range(n_cells):
+                            for fd in fields:
+                                val = self._bat_module_extract(payload, ci, fd)
+                                cells[ci][fd["name"].lower()].append(val)
+                        bat_buf = {}
+        else:
+            # Text log parsing
+            current_time = None
+            current_sa = None
+            current_tr = None
+            try:
+                with open(filepath, "r", encoding="utf-8") as f:
+                    for line in f:
+                        stripped = line.strip()
+                        if stripped.startswith("T="):
+                            current_time = self._parse_1553_timestamp(stripped[2:])
+                            continue
+                        if stripped.startswith("| Cwd1"):
+                            cwp = self._parse_1553_cw(stripped)
+                            if cwp:
+                                current_sa = cwp["sa"]
+                                current_tr = cwp["tr"]
+                            continue
+                        if stripped.startswith("0x"):
+                            if current_time is None:
+                                continue
+                            words_hex = stripped.split()
+                            words = []
+                            for w in words_hex:
+                                try:
+                                    words.append(int(w, 16))
+                                except ValueError:
+                                    break
+                            # HK
+                            if current_sa == 3 and current_tr == "T" and len(words) >= 6:
+                                domain = self._extract_1553_bits(words, 2, 2)
+                                balance = self._extract_1553_bits(words, 27, 2)
+                                if t0 is None:
+                                    t0 = current_time
+                                hk_times.append(current_time - t0)
+                                hk_domain.append(domain)
+                                hk_balance.append(balance)
+                            # Battery Module
+                            if (current_tr == "T"
+                                    and current_sa in bat["sas"]):
+                                if (current_sa == bat["code_sa"]
+                                        and words and words[0] == bat["code"]):
+                                    bat_buf = {current_sa: words}
+                                    bat_time = current_time
+                                elif bat_buf:
+                                    bat_buf[current_sa] = words
+                                if len(bat_buf) == len(bat["sas"]):
+                                    payload = bat_buf[bat["sas"][0]][1:]
+                                    for s in bat["sas"][1:]:
+                                        payload.extend(bat_buf.get(s, []))
+                                    if t0 is None:
+                                        t0 = bat_time
+                                    times.append(bat_time - t0)
+                                    for ci in range(n_cells):
+                                        for fd in fields:
+                                            val = self._bat_module_extract(
+                                                payload, ci, fd)
+                                            cells[ci][fd["name"].lower()].append(val)
+                                    bat_buf = {}
+                            current_time = None
+                            current_sa = None
+                            current_tr = None
+            except Exception:
+                pass
+
+        result = {
+            "graph_id": graph_id,
+            "times": times,
+            "t0": t0 or 0,
+            "cells": cells,
+            "hk_times": hk_times,
+            "hk_domain": hk_domain,
+            "hk_balance": hk_balance,
+        }
+        self._bms_full_cache = result
+        return result
+
+    @Slot(str, result=str)
+    def getBmsLogType(self, graph_id: str) -> str:
+        """Return log family for the given chart: 'com15', '1553-raw',
+        '1553-text' or '' if unknown. Used by QML to enable/disable BMS
+        menu items."""
+        meta = self._meta.get(graph_id, {})
+        filepath = meta.get("log_file", "")
+        if not filepath:
+            return ""
+        if self._is_com_log(filepath):
+            return self._detect_com_subtype(filepath) or "com"
+        if self._is_1553_raw(filepath):
+            return "1553-raw"
+        if self._is_1553_text_log(filepath):
+            return "1553-text"
+        return ""
+
+    @Slot(str, str, int, result=str)
+    def getBmsChartData(self, graph_id: str, chart_type: str,
+                        group: int = -1) -> str:
+        """Return JSON chart data for BMS analysis in the same format as
+        ``get1553ChartData`` so it can be rendered directly in chartCanvas.
+
+        Returns ``{x, series, t0, xmin, xmax, ymin, ymax,
+                    bmsTitle, bmsTrendLines, bmsStatusLabels, bmsSummary}``
+        """
+        import math
+
+        data = self._load_bms_full(graph_id)
+        if not data or not data["times"]:
+            return "{}"
+
+        times = data["times"]
+        cells = data["cells"]
+        n_points = len(times)
+        nan = float("nan")
+        is_com15 = bool(data.get("is_com15"))
+
+        # Chart types that require bus-continuous data (HK Domain, per-cell V/I)
+        # and are therefore NOT available for COM15 text logs.
+        _COM15_UNAVAILABLE = {
+            "eoc_eod_time", "eoc_eod_cycle",
+            "eoc_soc_time", "eoc_soc_cycle",
+            "voc_time", "voc_cycles",
+            "balance_timeline",
+        }
+        if is_com15 and chart_type in _COM15_UNAVAILABLE:
+            return json.dumps({
+                "error": (
+                    "Esta gráfica requiere datos continuos del bus 1553 "
+                    "(Dominio/Corriente por celda) y no puede generarse "
+                    "desde un log COM15."
+                )
+            })
+
+        COLORS_24 = [
+            "#ef4444", "#f97316", "#f59e0b", "#eab308",
+            "#84cc16", "#22c55e", "#10b981", "#14b8a6",
+            "#06b6d4", "#0ea5e9", "#3b82f6", "#6366f1",
+            "#8b5cf6", "#a855f7", "#d946ef", "#ec4899",
+            "#f43f5e", "#fb923c", "#a3e635", "#34d399",
+            "#2dd4bf", "#38bdf8", "#818cf8", "#c084fc",
+        ]
+
+        MAX_PTS = 10000
+
+        def _downsample_pair(xs, ys, max_pts=MAX_PTS):
+            if len(xs) <= max_pts:
+                return xs, ys
+            step = len(xs) / max_pts
+            xi = [xs[int(i * step)] for i in range(max_pts)]
+            yi = [ys[int(i * step)] for i in range(max_pts)]
+            return xi, yi
+
+        def _trend_line(xs, ys):
+            n = len(xs)
+            if n < 2:
+                return None
+            sx = sum(xs); sy = sum(ys)
+            sxy = sum(a * b for a, b in zip(xs, ys))
+            sx2 = sum(a * a for a in xs)
+            denom = n * sx2 - sx * sx
+            if denom == 0:
+                return None
+            m = (n * sxy - sx * sy) / denom
+            b = (sy - m * sx) / n
+            return {"x0": xs[0], "y0": m * xs[0] + b,
+                    "x1": xs[-1], "y1": m * xs[-1] + b}
+
+        def _pack(shared_x, series_list, title, y_unit="",
+                  trend_lines=None, status_labels=None, summary=None,
+                  ymin_override=None, ymax_override=None):
+            """Build the unified return dict."""
+            if not shared_x:
+                return "{}"
+            xmin = shared_x[0]; xmax = shared_x[-1]
+            ymin = math.inf; ymax = -math.inf
+            for s in series_list:
+                for v in s["y"]:
+                    if v != v:
+                        continue
+                    if v < ymin: ymin = v
+                    if v > ymax: ymax = v
+            if ymin == math.inf:
+                ymin = 0; ymax = 1
+            if ymin_override is not None:
+                ymin = ymin_override
+            if ymax_override is not None:
+                ymax = ymax_override
+            pad = (ymax - ymin) * 0.05 or 0.5
+            if ymin_override is None:
+                ymin -= pad
+            if ymax_override is None:
+                ymax += pad
+            out = {
+                "x": shared_x,
+                "series": series_list,
+                "t0": 0,
+                "xmin": xmin, "xmax": xmax,
+                "ymin": ymin, "ymax": ymax,
+                "bmsTitle": title,
+            }
+            if trend_lines:
+                out["bmsTrendLines"] = trend_lines
+            if status_labels:
+                out["bmsStatusLabels"] = status_labels
+            if summary:
+                out["bmsSummary"] = summary
+            return json.dumps(out)
+
+        # ── SOH R ──
+        if chart_type in ("sohr_time", "sohr_cycles"):
+            use_time = chart_type == "sohr_time"
+            # Collect valid indices across all cells
+            valid_set: set[int] = set()
+            for ci in range(24):
+                sohr = cells[ci].get("sohr", [])
+                for i, v in enumerate(sohr):
+                    if v == v and v > 0:
+                        valid_set.add(i)
+            valid_idx = sorted(valid_set)
+            if not valid_idx:
+                return "{}"
+            idx_pos = {idx: pos for pos, idx in enumerate(valid_idx)}
+            if use_time:
+                shared_x = [times[i] for i in valid_idx]
+            else:
+                shared_x = list(range(len(valid_idx)))
+            shared_x, _ = _downsample_pair(shared_x, shared_x)
+            n_shared = len(shared_x)
+            series = []
+            for ci in range(24):
+                sohr = cells[ci].get("sohr", [])
+                if not sohr:
+                    continue
+                full_y = [nan] * len(valid_idx)
+                has_any = False
+                for i, v in enumerate(sohr):
+                    if v == v and v > 0 and i in idx_pos:
+                        full_y[idx_pos[i]] = v
+                        has_any = True
+                if not has_any:
+                    continue
+                _, yd = _downsample_pair(full_y, full_y, n_shared)
+                series.append({
+                    "y": yd, "name": f"Cell {ci+1}",
+                    "unit": "%", "color": COLORS_24[ci],
+                    "chartType": "line",
+                })
+            title = "SOH R vs " + ("Tiempo" if use_time else "Ciclos")
+            return _pack(shared_x, series, title, "%", ymin_override=35, ymax_override=100)
+
+        # ── SOH Summary (R & C) ──
+        if chart_type in ("soh_summary_time", "soh_summary_cycles"):
+            use_time = chart_type == "soh_summary_time"
+            sohr_avg = []; sohc_avg = []; xs = []
+            cycle_idx = 0
+            for ti in range(n_points):
+                sohr_vals = []; sohc_vals = []
+                for ci in range(24):
+                    sr = cells[ci].get("sohr", [])
+                    sc = cells[ci].get("sohc", [])
+                    if ti < len(sr) and sr[ti] == sr[ti] and sr[ti] > 0:
+                        sohr_vals.append(sr[ti])
+                    if ti < len(sc) and sc[ti] == sc[ti] and sc[ti] > 0:
+                        sohc_vals.append(sc[ti])
+                if sohr_vals or sohc_vals:
+                    xs.append(times[ti] if use_time else cycle_idx)
+                    cycle_idx += 1
+                    sohr_avg.append(sum(sohr_vals)/len(sohr_vals) if sohr_vals else nan)
+                    sohc_avg.append(sum(sohc_vals)/len(sohc_vals) if sohc_vals else nan)
+            if not xs:
+                return "{}"
+            xs, sohr_avg = _downsample_pair(xs, sohr_avg)
+            _, sohc_avg = _downsample_pair(xs, sohc_avg, len(xs))
+            series = [
+                {"y": sohr_avg, "name": "SOH R", "unit": "%",
+                 "color": "#ef4444", "chartType": "line"},
+                {"y": sohc_avg, "name": "SOH C", "unit": "%",
+                 "color": "#3b82f6", "chartType": "line"},
+            ]
+            title = "SOH R & SOH C vs " + ("Tiempo" if use_time else "Ciclos")
+            return _pack(xs, series, title, "%", ymin_override=35, ymax_override=100)
+
+        # ── EOC / EOD ──
+        if chart_type in ("eoc_eod_time", "eoc_eod_cycle",
+                          "eoc_soc_time", "eoc_soc_cycle"):
+            hk_times_arr = data["hk_times"]
+            hk_domain_arr = data["hk_domain"]
+            eoc_times = []; eod_times = []
+            for i in range(1, len(hk_domain_arr)):
+                if hk_domain_arr[i-1] == 0 and hk_domain_arr[i] == 1:
+                    eoc_times.append(hk_times_arr[i])
+                elif hk_domain_arr[i-1] == 1 and hk_domain_arr[i] == 0:
+                    eod_times.append(hk_times_arr[i])
+
+            def _find_nearest_bat_idx(t_event):
+                best_i = 0
+                best_d = abs(times[0] - t_event) if times else float("inf")
+                for i in range(len(times)):
+                    d = abs(times[i] - t_event)
+                    if d < best_d:
+                        best_d = d; best_i = i
+                return best_i
+
+            g_start = group * 8; g_end = g_start + 8
+            group_label = f"Celdas {g_start+1}-{g_end}"
+            use_voltage = chart_type in ("eoc_eod_time", "eoc_eod_cycle")
+            field_key = "voltage" if use_voltage else "soc"
+            y_label = "mV" if use_voltage else "%"
+            use_time = chart_type in ("eoc_eod_time", "eoc_soc_time")
+
+            # Build shared X from unique event x-values
+            all_events = []
+            for cycle_i, t_ev in enumerate(eoc_times):
+                xv = t_ev if use_time else cycle_i
+                all_events.append(("eoc", cycle_i, t_ev, xv))
+            for cycle_i, t_ev in enumerate(eod_times):
+                xv = t_ev if use_time else cycle_i
+                all_events.append(("eod", cycle_i, t_ev, xv))
+            all_events.sort(key=lambda e: e[3])
+            shared_x_set: list[float] = sorted(set(e[3] for e in all_events))
+            if not shared_x_set:
+                return "{}"
+            xpos = {v: i for i, v in enumerate(shared_x_set)}
+            n_x = len(shared_x_set)
+
+            series = []; all_eoc_xy = []; all_eod_xy = []
+            for ci in range(g_start, min(g_end, 24)):
+                cell_data = cells[ci].get(field_key, [])
+                if not cell_data:
+                    continue
+                eoc_y = [nan] * n_x; eod_y = [nan] * n_x
+                has_eoc = False; has_eod = False
+                for cycle_i, t_ev in enumerate(eoc_times):
+                    bi = _find_nearest_bat_idx(t_ev)
+                    if bi < len(cell_data):
+                        v = cell_data[bi]
+                        if v == v:
+                            xv = t_ev if use_time else cycle_i
+                            eoc_y[xpos[xv]] = v; has_eoc = True
+                            all_eoc_xy.append((xv, v))
+                for cycle_i, t_ev in enumerate(eod_times):
+                    bi = _find_nearest_bat_idx(t_ev)
+                    if bi < len(cell_data):
+                        v = cell_data[bi]
+                        if v == v:
+                            xv = t_ev if use_time else cycle_i
+                            eod_y[xpos[xv]] = v; has_eod = True
+                            all_eod_xy.append((xv, v))
+                if has_eoc:
+                    series.append({"y": eoc_y, "name": f"EOC C{ci+1}",
+                                   "unit": y_label, "color": COLORS_24[ci % 24],
+                                   "chartType": "scatter"})
+                if has_eod:
+                    series.append({"y": eod_y, "name": f"EOD C{ci+1}",
+                                   "unit": y_label, "color": COLORS_24[(ci+12) % 24],
+                                   "chartType": "scatter"})
+
+            trend_lines = []
+            eoc_xs = [p[0] for p in all_eoc_xy]
+            eoc_ys = [p[1] for p in all_eoc_xy]
+            eod_xs = [p[0] for p in all_eod_xy]
+            eod_ys = [p[1] for p in all_eod_xy]
+            if len(eoc_xs) >= 2:
+                tl = _trend_line(eoc_xs, eoc_ys)
+                if tl:
+                    tl["color"] = "#ef4444"; tl["label"] = "EOC Trend"
+                    trend_lines.append(tl)
+            if len(eod_xs) >= 2:
+                tl = _trend_line(eod_xs, eod_ys)
+                if tl:
+                    tl["color"] = "#3b82f6"; tl["label"] = "EOD Trend"
+                    trend_lines.append(tl)
+
+            suffix = "Tiempo" if use_time else "Ciclo"
+            metric = "EOC & EOD" if use_voltage else "SOC (EOC/EOD)"
+            title = f"{metric} vs {suffix} — {group_label}"
+            return _pack(shared_x_set, series, title, y_label, trend_lines)
+
+        # ── Balance Timeline ──
+        if chart_type == "balance_timeline":
+            hk_t = data["hk_times"]
+            hk_b = data["hk_balance"]
+            if not hk_t:
+                return "{}"
+            c2c_count = sum(1 for b in hk_b if b == 1)
+            p2c_count = sum(1 for b in hk_b if b == 2)
+            total = len(hk_b)
+            xs, ys = _downsample_pair(hk_t, hk_b)
+            series = [{"y": ys, "name": "Balance", "unit": "",
+                        "color": "#06b6d4", "chartType": "step"}]
+            status_labels = {"0": "Inactivo", "1": "C2C",
+                             "2": "P2C", "3": "N/V"}
+            summary = {
+                "c2c_frames": c2c_count, "p2c_frames": p2c_count,
+                "total_frames": total,
+                "c2c_pct": round(c2c_count/total*100, 1) if total else 0,
+                "p2c_pct": round(p2c_count/total*100, 1) if total else 0,
+            }
+            return _pack(xs, series, "Estado de Balanceo vs Tiempo", "",
+                         status_labels=status_labels, summary=summary,
+                         ymin_override=-0.5, ymax_override=3.5)
+
+        # ── R0 (Internal Resistance) ──
+        if chart_type in ("r0_time", "r0_cycles"):
+            use_time = chart_type == "r0_time"
+
+            if is_com15:
+                # Firmware already provides filtered R0 (mΩ) per cell.
+                return self._bms_per_cell_group_chart(
+                    cells, times, "r0", "R0", "mΩ",
+                    group, use_time, COLORS_24, _downsample_pair,
+                    _trend_line, _pack, trend_color="#ef4444")
+
+            from bisect import bisect_left as _bl
+            use_time = chart_type == "r0_time"
+            hk_t = data["hk_times"]
+            hk_d = data["hk_domain"]
+
+            # Domain transitions Charge(0)↔Discharge(1)
+            transitions = []
+            for i in range(1, len(hk_d)):
+                d0, d1 = hk_d[i - 1], hk_d[i]
+                if d0 in (0, 1) and d1 in (0, 1) and d0 != d1:
+                    transitions.append(hk_t[i])
+
+            if not transitions or group < 0:
+                return "{}"
+
+            g_start = group * 8
+            g_end = min(g_start + 8, 24)
+            group_label = f"Celdas {g_start + 1}-{g_end}"
+
+            r0_per_cell: dict[int, list] = {ci: [] for ci in range(g_start, g_end)}
+            r0_xs: list[float] = []
+            cycle_n = 0
+
+            for t_tr in transitions:
+                pos = _bl(times, t_tr)
+                bi = pos - 1 if pos > 0 else None
+                ai = pos if pos < len(times) else None
+                if bi is None or ai is None:
+                    continue
+                if abs(times[bi] - t_tr) > 60 or abs(times[ai] - t_tr) > 60:
+                    continue
+
+                any_ok = False
+                cr0: dict[int, float] = {}
+                for ci in range(g_start, g_end):
+                    vb = cells[ci]["voltage"][bi]
+                    va = cells[ci]["voltage"][ai]
+                    ib = cells[ci]["current"][bi]
+                    ia = cells[ci]["current"][ai]
+                    if not (vb == vb and va == va and ib == ib and ia == ia):
+                        cr0[ci] = nan; continue
+                    dv = abs(va - vb)   # mV
+                    di = abs(ia - ib)   # mA
+                    if di < 1:
+                        cr0[ci] = nan; continue
+                    r0 = dv / di * 1000  # mΩ  (mV/mA = Ω → ×1000 = mΩ)
+                    if r0 < 0.01 or r0 > 1000:
+                        cr0[ci] = nan; continue
+                    cr0[ci] = r0; any_ok = True
+
+                if any_ok:
+                    r0_xs.append(t_tr if use_time else cycle_n)
+                    cycle_n += 1
+                    for ci in range(g_start, g_end):
+                        r0_per_cell[ci].append(cr0.get(ci, nan))
+
+            if not r0_xs:
+                return "{}"
+
+            shared_x, _ = _downsample_pair(r0_xs, r0_xs)
+            n_x = len(shared_x)
+            series = []; all_xy: list[tuple] = []
+            for ci in range(g_start, g_end):
+                ys = r0_per_cell[ci]
+                if not any(v == v for v in ys):
+                    continue
+                _, yd = _downsample_pair(ys, ys, n_x)
+                series.append({"y": yd, "name": f"R0 C{ci + 1}",
+                               "unit": "mΩ", "color": COLORS_24[ci],
+                               "chartType": "scatter"})
+                all_xy.extend((xv, yv) for xv, yv in zip(shared_x, yd)
+                              if yv == yv)
+
+            trend_lines = []
+            if len(all_xy) >= 2:
+                tl = _trend_line([p[0] for p in all_xy],
+                                 [p[1] for p in all_xy])
+                if tl:
+                    tl["color"] = "#ef4444"; tl["label"] = "R0 Trend"
+                    trend_lines.append(tl)
+
+            suffix = "Tiempo" if use_time else "Ciclos"
+            title = f"R0 vs {suffix} — {group_label}"
+            return _pack(shared_x, series, title, "mΩ", trend_lines)
+
+        # ── VOC (Open Circuit Voltage) ──
+        if chart_type in ("voc_time", "voc_cycles"):
+            from bisect import bisect_left as _bl
+            use_time = chart_type == "voc_time"
+            hk_t = data["hk_times"]
+            hk_d = data["hk_domain"]
+
+            if not hk_t or group < 0:
+                return "{}"
+
+            g_start = group * 8
+            g_end = min(g_start + 8, 24)
+            group_label = f"Celdas {g_start + 1}-{g_end}"
+
+            # Find contiguous standby (Domain=2) periods; take V at end
+            standby_ends: list[float] = []
+            in_sb = False
+            for i, d in enumerate(hk_d):
+                if d == 2:
+                    in_sb = True
+                elif in_sb:
+                    standby_ends.append(hk_t[i - 1])
+                    in_sb = False
+            if in_sb and hk_t:
+                standby_ends.append(hk_t[-1])
+
+            if not standby_ends:
+                return "{}"
+
+            voc_per_cell: dict[int, list] = {ci: [] for ci in range(g_start, g_end)}
+            voc_xs: list[float] = []
+
+            for pn, t_end in enumerate(standby_ends):
+                pos = _bl(times, t_end)
+                cands = []
+                if pos > 0:
+                    cands.append(pos - 1)
+                if pos < len(times):
+                    cands.append(pos)
+                if not cands:
+                    continue
+                best_i = min(cands, key=lambda ii: abs(times[ii] - t_end))
+                if abs(times[best_i] - t_end) > 120:
+                    continue
+
+                any_ok = False
+                cv: dict[int, float] = {}
+                for ci in range(g_start, g_end):
+                    v = cells[ci]["voltage"][best_i]
+                    if v == v and v > 0:
+                        cv[ci] = v; any_ok = True
+                    else:
+                        cv[ci] = nan
+
+                if any_ok:
+                    voc_xs.append(t_end if use_time else pn)
+                    for ci in range(g_start, g_end):
+                        voc_per_cell[ci].append(cv.get(ci, nan))
+
+            if not voc_xs:
+                return "{}"
+
+            shared_x, _ = _downsample_pair(voc_xs, voc_xs)
+            n_x = len(shared_x)
+            series = []; all_xy = []
+            for ci in range(g_start, g_end):
+                ys = voc_per_cell[ci]
+                if not any(v == v for v in ys):
+                    continue
+                _, yd = _downsample_pair(ys, ys, n_x)
+                series.append({"y": yd, "name": f"VOC C{ci + 1}",
+                               "unit": "mV", "color": COLORS_24[ci],
+                               "chartType": "scatter"})
+                all_xy.extend((xv, yv) for xv, yv in zip(shared_x, yd)
+                              if yv == yv)
+
+            trend_lines = []
+            if len(all_xy) >= 2:
+                tl = _trend_line([p[0] for p in all_xy],
+                                 [p[1] for p in all_xy])
+                if tl:
+                    tl["color"] = "#22c55e"; tl["label"] = "VOC Trend"
+                    trend_lines.append(tl)
+
+            suffix = "Tiempo" if use_time else "Ciclos"
+            title = f"VOC vs {suffix} — {group_label}"
+            return _pack(shared_x, series, title, "mV", trend_lines)
+
+        # ── Q (Discharge Capacity) ──
+        if chart_type in ("q_time", "q_cycles"):
+            use_time = chart_type == "q_time"
+
+            if is_com15:
+                # Firmware-reported Q per cell (direct value).
+                return self._bms_per_cell_group_chart(
+                    cells, times, "q_cell", "Q", "",
+                    group, use_time, COLORS_24, _downsample_pair,
+                    _trend_line, _pack, trend_color="#8b5cf6")
+
+            from bisect import bisect_left as _bl, bisect_right as _br
+            use_time = chart_type == "q_time"
+            hk_t = data["hk_times"]
+            hk_d = data["hk_domain"]
+
+            if not hk_t or group < 0:
+                return "{}"
+
+            g_start = group * 8
+            g_end = min(g_start + 8, 24)
+            group_label = f"Celdas {g_start + 1}-{g_end}"
+
+            # Find contiguous discharge (Domain=1) periods
+            dis_periods: list[tuple[float, float]] = []
+            in_dis = False
+            ds = 0.0
+            for i, d in enumerate(hk_d):
+                if d == 1 and not in_dis:
+                    ds = hk_t[i]; in_dis = True
+                elif d != 1 and in_dis:
+                    dis_periods.append((ds, hk_t[i - 1]))
+                    in_dis = False
+            if in_dis and hk_t:
+                dis_periods.append((ds, hk_t[-1]))
+
+            if not dis_periods:
+                return "{}"
+
+            q_per_cell: dict[int, list] = {ci: [] for ci in range(g_start, g_end)}
+            q_xs: list[float] = []
+
+            for cyc, (t_s, t_e) in enumerate(dis_periods):
+                i_s = _bl(times, t_s)
+                i_e = _br(times, t_e)
+                if i_e - i_s < 2:
+                    continue
+                any_ok = False
+                cq: dict[int, float] = {}
+                for ci in range(g_start, g_end):
+                    curr = cells[ci]["current"]
+                    q_mah = 0.0
+                    for k in range(i_s, min(i_e - 1, len(curr) - 1)):
+                        iv = curr[k]; iv2 = curr[k + 1]
+                        if not (iv == iv and iv2 == iv2):
+                            continue
+                        dt_s = times[k + 1] - times[k]
+                        if dt_s <= 0:
+                            continue
+                        q_mah += (abs(iv) + abs(iv2)) / 2 * dt_s / 3600
+                    if q_mah > 0:
+                        cq[ci] = q_mah; any_ok = True
+                    else:
+                        cq[ci] = nan
+                if any_ok:
+                    q_xs.append(t_e if use_time else cyc)
+                    for ci in range(g_start, g_end):
+                        q_per_cell[ci].append(cq.get(ci, nan))
+
+            if not q_xs:
+                return "{}"
+
+            shared_x, _ = _downsample_pair(q_xs, q_xs)
+            n_x = len(shared_x)
+            series = []
+            for ci in range(g_start, g_end):
+                ys = q_per_cell[ci]
+                if not any(v == v for v in ys):
+                    continue
+                _, yd = _downsample_pair(ys, ys, n_x)
+                series.append({"y": yd, "name": f"Q C{ci + 1}",
+                               "unit": "mAh", "color": COLORS_24[ci],
+                               "chartType": "scatter"})
+
+            suffix = "Tiempo" if use_time else "Ciclos"
+            title = f"Capacidad (Q) vs {suffix} — {group_label}"
+            return _pack(shared_x, series, title, "mAh")
+
+        # ── Filtered R (mΩ) — COM15 only ──
+        if chart_type in ("r_time", "r_cycles"):
+            if not is_com15:
+                return "{}"
+            return self._bms_per_cell_group_chart(
+                cells, times, "r_mohm", "R", "mΩ",
+                group, chart_type == "r_time", COLORS_24,
+                _downsample_pair, _trend_line, _pack,
+                trend_color="#f59e0b")
+
+        # ── Filtered C (mF) — COM15 only ──
+        if chart_type in ("c_time", "c_cycles"):
+            if not is_com15:
+                return "{}"
+            return self._bms_per_cell_group_chart(
+                cells, times, "c_mf", "C", "mF",
+                group, chart_type == "c_time", COLORS_24,
+                _downsample_pair, _trend_line, _pack,
+                trend_color="#3b82f6")
+
+        # ── C2C / P2C histograms per cell — COM15 only ──
+        if chart_type in ("c2c_hist", "p2c_hist"):
+            if not is_com15:
+                return "{}"
+            events = (data.get("c2c_events") if chart_type == "c2c_hist"
+                      else data.get("p2c_events")) or []
+            if not events:
+                return "{}"
+            n_cells = 24
+            inj_counts = [0] * n_cells
+            sink_counts = [0] * n_cells
+            for ev in events:
+                ci = ev.get("cell_inj", 0) - 1
+                if 0 <= ci < n_cells:
+                    inj_counts[ci] += 1
+                cs = ev.get("cell_sink", 0) - 1
+                if 0 <= cs < n_cells:
+                    sink_counts[cs] += 1
+            xs = [i + 1 for i in range(n_cells)]
+            series = [{"y": inj_counts, "name": "Injected",
+                       "unit": "", "color": "#ef4444",
+                       "chartType": "bar"}]
+            if chart_type == "c2c_hist":
+                series.append({"y": sink_counts, "name": "Sink",
+                               "unit": "", "color": "#3b82f6",
+                               "chartType": "bar"})
+            title = (f"Histograma {'C2C' if chart_type == 'c2c_hist' else 'P2C'}"
+                     f" por celda — total {len(events)} eventos")
+            summary = {"total_events": len(events)}
+            return _pack(xs, series, title, "", summary=summary,
+                         ymin_override=0)
+
+        return "{}"
+
+    # Helper: build per-cell group chart from a pre-computed cell key.
+    def _bms_per_cell_group_chart(self, cells, times, key, label, unit,
+                                  group, use_time, colors, downsample_pair,
+                                  trend_line, pack_fn, trend_color="#ef4444"):
+        nan = float("nan")
+        if group < 0:
+            return "{}"
+        g_start = group * 8
+        g_end = min(g_start + 8, 24)
+        group_label = f"Celdas {g_start + 1}-{g_end}"
+
+        # Collect x,y per cell filtering NaN points
+        cell_xy: dict[int, tuple[list, list]] = {}
+        idx_with_data: set[int] = set()
+        for ci in range(g_start, g_end):
+            ys = cells[ci].get(key, [])
+            if not ys:
+                continue
+            xs_c: list = []
+            ys_c: list = []
+            for i, v in enumerate(ys):
+                if v == v and i < len(times):
+                    xs_c.append(times[i] if use_time else i)
+                    ys_c.append(v)
+                    idx_with_data.add(i)
+            if ys_c:
+                cell_xy[ci] = (xs_c, ys_c)
+        if not cell_xy:
+            return "{}"
+
+        valid_idx = sorted(idx_with_data)
+        idx_pos = {idx: pos for pos, idx in enumerate(valid_idx)}
+        if use_time:
+            shared_x = [times[i] for i in valid_idx if i < len(times)]
+        else:
+            shared_x = list(range(len(valid_idx)))
+
+        shared_x, _ = downsample_pair(shared_x, shared_x)
+        n_shared = len(shared_x)
+
+        series = []
+        all_xy = []
+        for ci in range(g_start, g_end):
+            ys_full = cells[ci].get(key, [])
+            if not ys_full:
+                continue
+            y_arr = [nan] * len(valid_idx)
+            has_any = False
+            for i, v in enumerate(ys_full):
+                if v == v and i in idx_pos:
+                    y_arr[idx_pos[i]] = v
+                    has_any = True
+            if not has_any:
+                continue
+            _, yd = downsample_pair(y_arr, y_arr, n_shared)
+            series.append({"y": yd, "name": f"{label} C{ci + 1}",
+                           "unit": unit, "color": colors[ci],
+                           "chartType": "scatter"})
+            all_xy.extend((xv, yv) for xv, yv in zip(shared_x, yd)
+                          if yv == yv)
+
+        trend_lines = []
+        if len(all_xy) >= 2:
+            tl = trend_line([p[0] for p in all_xy],
+                            [p[1] for p in all_xy])
+            if tl:
+                tl["color"] = trend_color
+                tl["label"] = f"{label} Trend"
+                trend_lines.append(tl)
+
+        suffix = "Tiempo" if use_time else "Ciclos"
+        title = f"{label} vs {suffix} — {group_label}"
+        return pack_fn(shared_x, series, title, unit, trend_lines)

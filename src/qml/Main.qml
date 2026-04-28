@@ -1,7 +1,8 @@
-import QtQuick 2.15
+﻿import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import QtQuick.Dialogs
+import "components" as Components
 
 ApplicationWindow {
     id: root
@@ -540,6 +541,70 @@ ApplicationWindow {
                     color: colors.border || "#334155"
                 }
 
+                // ── Separator ──
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 1
+                    color: colors.border || "#334155"
+                }
+
+                // ── Com15 Análisis Button ──
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 56
+                    color: com15Area.containsMouse ? (colors.hover || "#334155") : "transparent"
+                    Behavior on color { ColorAnimation { duration: 120 } }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: sidebarExpanded ? 16 : 0
+                        anchors.rightMargin: sidebarExpanded ? 16 : 0
+                        spacing: sidebarExpanded ? 12 : 0
+
+                        Behavior on anchors.leftMargin { NumberAnimation { duration: 250; easing.type: Easing.InOutCubic } }
+
+                        Item {
+                            Layout.preferredWidth: sidebarExpanded ? 22 : sidebar.width
+                            Layout.preferredHeight: 22
+                            Layout.alignment: Qt.AlignVCenter
+
+                            Behavior on Layout.preferredWidth { NumberAnimation { duration: 250; easing.type: Easing.InOutCubic } }
+
+                            Image {
+                                anchors.centerIn: parent
+                                source: iconSource("fa5s.microchip", colors.accent || "#06b6d4", 18)
+                                sourceSize: Qt.size(18, 18)
+                                smooth: true
+                            }
+                        }
+
+                        Text {
+                            text: "Com15 análisis"
+                            color: colors.text || "#e2e8f0"
+                            font.pixelSize: 14
+                            Layout.fillWidth: true
+                            visible: sidebarExpanded
+                            opacity: sidebarExpanded ? 1 : 0
+                            Behavior on opacity { NumberAnimation { duration: 150 } }
+                        }
+                    }
+
+                    MouseArea {
+                        id: com15Area
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: com15StandalonePopup.open()
+                    }
+                }
+
+                // ── Separator ──
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 1
+                    color: colors.border || "#334155"
+                }
+
                 // ── Notes Button ──
                 Rectangle {
                     Layout.fillWidth: true
@@ -831,6 +896,8 @@ ApplicationWindow {
             property bool isBms: false         // true for BMS COM14/COM15 analysis view
             property string comSubtype: ""     // "com14" | "com15" | ""
             property int bmsCurrentTab: 0      // 0=Graph, 1=BMS Dashboard
+            property string bmsStandaloneFolder: ""  // when set, BMS runs without a loaded graph
+            property bool bmsStandalone: bmsStandaloneFolder !== ""
 
             // ── Timeline mode (shared by 1553 and COM/CSV) ──
             property var panelTimelineIds: []
@@ -968,8 +1035,9 @@ ApplicationWindow {
             function initDataRange() {
                 if (!graphWidgetProvider || graphId === "") return
                 var rangeStr = graphWidgetProvider.getDataRange(graphId)
-                if (rangeStr === "") return
-                var r = JSON.parse(rangeStr)
+                if (!rangeStr) return
+                var r
+                try { r = JSON.parse(rangeStr) } catch(e) { return }
                 fullXMin = r.xmin; fullXMax = r.xmax
                 fullYMin = r.ymin; fullYMax = r.ymax
                 // If not zoomed, copy to zoom
@@ -1415,7 +1483,7 @@ ApplicationWindow {
                     title: tr("bms_export_table")
                     visible: panel.isBms
                     height: visible ? implicitHeight : 0
-                    enabled: bmsManager.isOpen()
+                    enabled: bmsManager ? bmsManager.isOpen() : false
 
                     background: Rectangle {
                         implicitWidth: 180
@@ -1433,10 +1501,11 @@ ApplicationWindow {
                             onTriggered: {
                                 var meta = graphManager.getGraphMeta(panel.graphId)
                                 var logDir = meta.log_file.replace(/[^/\\]*$/, "")
-                                var outPath = logDir + "CSV_tables/" + modelData + ".csv"
-                                var r = bmsManager.exportTableCsv(modelData, outPath)
-                                toastText.text = r.error ? "✗ " + r.error : "✓ " + r.rows + " filas → " + modelData + ".csv"
-                                toastPopup.open()
+                                bmsSaveTableCsvDialog.pendingTable = modelData
+                                bmsSaveTableCsvDialog.statusCallback = null
+                                bmsSaveTableCsvDialog.currentFolder = "file:///" + logDir
+                                bmsSaveTableCsvDialog.selectedFile = "file:///" + logDir + bmsManager.fileStemFor(modelData) + ".csv"
+                                bmsSaveTableCsvDialog.open()
                             }
                             background: Rectangle { color: parent.highlighted ? (colors.hover || "#334155") : "transparent"; radius: 6 }
                             contentItem: Text { text: parent.text; color: colors.text || "#e2e8f0"; font.pixelSize: 13; leftPadding: 8 }
@@ -1446,8 +1515,25 @@ ApplicationWindow {
                     }
                 }
                 MenuItem {
+                    text: tr("bms_export_all_csv") || "Exportar CSV_tables (todo)"
+                    visible: panel.isBms && (bmsManager ? bmsManager.isOpen() : false)
+                    height: visible ? implicitHeight : 0
+                    icon.source: visible ? iconSource("fa5s.file-export", colors.text || "#e2e8f0", 14) : ""
+                    onTriggered: {
+                        var meta = graphManager.getGraphMeta(panel.graphId)
+                        var logDir = meta.log_file.replace(/[^/\\]*$/, "")
+                        bmsExportTablesFolderDialog.pendingTables = []
+                        bmsExportTablesFolderDialog.familyLabel = ""
+                        bmsExportTablesFolderDialog.statusCallback = null
+                        bmsExportTablesFolderDialog.currentFolder = "file:///" + logDir
+                        bmsExportTablesFolderDialog.open()
+                    }
+                    background: Rectangle { color: parent.highlighted ? (colors.hover || "#334155") : "transparent"; radius: 6 }
+                    contentItem: Text { text: parent.text; color: colors.text || "#e2e8f0"; font.pixelSize: 13; leftPadding: 8 }
+                }
+                MenuItem {
                     text: tr("bms_backup_db")
-                    visible: panel.isBms && bmsManager.isOpen()
+                    visible: panel.isBms && (bmsManager ? bmsManager.isOpen() : false)
                     height: visible ? implicitHeight : 0
                     onTriggered: {
                         var meta = graphManager.getGraphMeta(panel.graphId)
@@ -1484,7 +1570,8 @@ ApplicationWindow {
                 // Title bar
                 Rectangle {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 42
+                    Layout.preferredHeight: panel.bmsStandalone ? 0 : 42
+                    visible: !panel.bmsStandalone
                     radius: 8
                     color: colors.background || "#1e1e2e"
 
@@ -1603,14 +1690,17 @@ ApplicationWindow {
 
                     Repeater {
                         model: [
-                            { label: tr("bms_tab_graph"), icon: "fa5s.chart-line" },
-                            { label: tr("bms_tab_dashboard"), icon: "fa5s.battery-three-quarters" }
+                            { label: tr("bms_tab_graph"), icon: "fa5s.chart-line", com15Only: false },
+                            { label: tr("bms_tab_dashboard"), icon: "fa5s.battery-three-quarters", com15Only: false },
+                            { label: "📊 Análisis COM15", icon: "fa5s.microscope", com15Only: true }
                         ]
 
                         Rectangle {
                             required property var modelData
                             required property int index
-                            width: Math.max(bmsTabLbl.implicitWidth + 48, 120)
+                            visible: (!modelData.com15Only || panel.comSubtype === "com15")
+                                     && !(panel.bmsStandalone && index === 0)
+                            width: visible ? Math.max(bmsTabLbl.implicitWidth + 48, 120) : 0
                             height: 34; radius: 8
                             color: panel.bmsCurrentTab === index ? (colors.accent || "#06b6d4") + "30"
                                  : bmsTabMa.containsMouse ? (colors.hover || "#334155") : "transparent"
@@ -2661,19 +2751,48 @@ ApplicationWindow {
                     property bool dbReady: false
                     property var sohData: null
                     property var balancingData: null
+                    property var impedanceData: null
+                    property var recalData: null
+                    property var timelineData: null
+                    property int totalC2c: 0
+                    property int totalP2c: 0
                     property string selectedCellGroup: "1-8"
+                    property string selectedLogsFolder: ""
+                    property string selectedLogsSummary: ""
+                    property int selectedLogsCount: 0
+                    property var pendingForeignDbs: []
 
-                    function initBmsDb() {
-                        if (!bmsContainer.dbReady) {
-                            var meta = graphManager.getGraphMeta(panel.graphId)
-                            var logDir = meta.log_file.replace(/[^/\\]*$/, "")
-                            var dbPath = logDir + "bms_data.db"
-                            bmsManager.openDatabase(dbPath)
-                            bmsContainer.dbReady = true
+                    onVisibleChanged: {
+                        if (visible) {
+                            initBmsDb()
+                            refreshDashboard()
                         }
                     }
 
+                    onSelectedCellGroupChanged: {
+                        if (dbReady) {
+                            impedanceData = bmsManager.queryCellImpedance(selectedCellGroup)
+                        }
+                    }
+
+                    function initBmsDb() {
+                        if (bmsContainer.dbReady) return
+                        if (panel.bmsStandalone) {
+                            bmsContainer.openFolderDatabase(panel.bmsStandaloneFolder)
+                            return
+                        }
+                        var meta = graphManager.getGraphMeta(panel.graphId)
+                        var logDir = meta.log_file.replace(/[^/\\]*$/, "")
+                        var dbPath = logDir + "bms_data.db"
+                        bmsManager.openDatabase(dbPath)
+                        bmsContainer.dbReady = true
+                    }
+
                     function parseCurrent() {
+                        if (panel.bmsStandalone) {
+                            bmsFolderDialog.open()
+                            return null
+                        }
                         initBmsDb()
                         var meta = graphManager.getGraphMeta(panel.graphId)
                         var result
@@ -2682,15 +2801,409 @@ ApplicationWindow {
                         } else if (panel.comSubtype === "com14") {
                             result = bmsManager.parseCom14(meta.log_file)
                         }
-                        if (result && result.error === "") {
+                        if (result && (result.error === "" || result.error === "already_processed")) {
                             refreshDashboard()
                         }
                         return result
                     }
 
+                    function openFolderDatabase(folderPath) {
+                        if (!folderPath || !bmsManager)
+                            return
+                        var normalized = folderPath.replace(/\\/g, "/")
+                        var dbPath = normalized + "/bms_data.db"
+                        if (!bmsManager.isOpen() || bmsManager.dbPath() !== dbPath) {
+                            bmsManager.openDatabase(dbPath)
+                        }
+                        bmsContainer.dbReady = true
+                    }
+
+                    function loadCandidateLogs(folderPath) {
+                        if (!folderPath || !bmsManager)
+                            return
+                        openFolderDatabase(folderPath)
+                        selectedLogsFolder = folderPath.replace(/\\/g, "/")
+                        bmsImportLogsModel.clear()
+                        var files = bmsManager.findCandidateLogs(selectedLogsFolder)
+                        for (var i = 0; i < files.length; i++) {
+                            bmsImportLogsModel.append({
+                                name: files[i].name,
+                                path: files[i].path,
+                                comType: files[i].com_type,
+                                processed: files[i].processed,
+                                selected: !files[i].processed
+                            })
+                        }
+                        selectedLogsCount = files.length
+                        selectedLogsSummary = files.length === 0
+                            ? "No se encontraron logs COM14/COM15 en la carpeta"
+                            : files.length + " logs candidatos encontrados"
+
+                        // ── Detect external (foreign) SQLite DBs in the folder ──
+                        var dbs = bmsManager.findDatabases(selectedLogsFolder)
+                        var foreign = []
+                        var nativePath = (selectedLogsFolder + "/bms_data.db").replace(/\\/g, "/")
+                        for (var k = 0; k < dbs.length; k++) {
+                            var d = dbs[k]
+                            if (d.kind === "foreign" && d.row_count > 0 && d.path !== nativePath) {
+                                foreign.push(d)
+                            }
+                        }
+                        bmsContainer.pendingForeignDbs = foreign
+                        if (foreign.length > 0) {
+                            bmsExternalDbDialog.open()
+                        } else {
+                            bmsImportDialog.open()
+                        }
+                    }
+
+                    function importForeignDbAt(idx) {
+                        var list = bmsContainer.pendingForeignDbs || []
+                        if (idx < 0 || idx >= list.length) return
+                        var d = list[idx]
+                        openFolderDatabase(selectedLogsFolder)
+                        var res = bmsManager.importForeignDatabase(d.path)
+                        if (res && res.error === "") {
+                            bmsStatusText.text = "✓ Importados " + (res.total || 0) + " registros desde " + d.name
+                            refreshDashboard()
+                        } else {
+                            bmsStatusText.text = "✗ Error importando " + d.name + ": " + (res ? res.error : "desconocido")
+                        }
+                    }
+
+                    function parseSelectedLogs() {
+                        if (!selectedLogsFolder || !bmsManager)
+                            return
+                        openFolderDatabase(selectedLogsFolder)
+                        var inserted = 0
+                        var alreadyProcessed = 0
+                        var selectedCount = 0
+                        var errors = []
+                        var needsRefresh = false
+                        for (var i = 0; i < bmsImportLogsModel.count; i++) {
+                            var item = bmsImportLogsModel.get(i)
+                            if (!item.selected)
+                                continue
+                            selectedCount += 1
+                            var result = item.comType === "com15"
+                                ? bmsManager.parseCom15(item.path)
+                                : bmsManager.parseCom14(item.path)
+                            if (!result || result.error === "") {
+                                inserted += result ? (result.rows || 0) : 0
+                                needsRefresh = true
+                                bmsImportLogsModel.setProperty(i, "processed", true)
+                            } else if (result.error === "already_processed") {
+                                alreadyProcessed += 1
+                                needsRefresh = true
+                                bmsImportLogsModel.setProperty(i, "processed", true)
+                            } else {
+                                errors.push(item.name + ": " + result.error)
+                            }
+                        }
+                        if (needsRefresh)
+                            refreshDashboard()
+                        if (selectedCount === 0) {
+                            bmsStatusText.text = "Selecciona al menos un log COM14/COM15"
+                        } else if (errors.length > 0) {
+                            bmsStatusText.text = "✗ " + errors.join(" | ")
+                        } else {
+                            bmsStatusText.text = "✓ " + inserted + " registros insertados; " + alreadyProcessed + " logs ya procesados"
+                        }
+                    }
+
                     function refreshDashboard() {
                         sohData = bmsManager.querySohTimeSeries("")
                         balancingData = bmsManager.queryBalancingHistogram()
+                        impedanceData = bmsManager.queryCellImpedance(selectedCellGroup)
+                        recalData = bmsManager.queryRecalibrationAll()
+                        timelineData = bmsManager.queryCom14States()
+                        // Count totals from histogram
+                        if (balancingData && !balancingData.error) {
+                            var sumC2c = 0, sumP2c = 0
+                            for (var i = 0; i < 24; i++) {
+                                sumC2c += (balancingData.c2c_inj[i] || 0)
+                                sumP2c += (balancingData.p2c_inj[i] || 0)
+                            }
+                            totalC2c = sumC2c
+                            totalP2c = sumP2c
+                        }
+                    }
+
+                    ListModel { id: bmsImportLogsModel }
+
+                    FolderDialog {
+                        id: bmsFolderDialog
+                        title: "Seleccionar carpeta con logs BMS"
+                        currentFolder: graphManager ? ("file:///" + graphManager.logsDirectory()) : ""
+                        onAccepted: {
+                            var path = selectedFolder.toString()
+                            if (Qt.platform.os === "windows") path = path.replace("file:///", "")
+                            else path = path.replace("file://", "")
+                            path = decodeURIComponent(path)
+                            bmsContainer.loadCandidateLogs(path)
+                        }
+                    }
+
+                    // ── External (foreign-schema) DB import dialog ──
+                    Dialog {
+                        id: bmsExternalDbDialog
+                        title: "Base de datos existente detectada"
+                        anchors.centerIn: parent
+                        modal: true
+                        width: Math.min(640, root.width * 0.75)
+                        padding: 18
+                        standardButtons: Dialog.NoButton
+
+                        background: Rectangle {
+                            color: colors.surface || "#282840"
+                            radius: 12
+                            border.color: colors.border || "#334155"
+                            border.width: 1
+                        }
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            spacing: 12
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: "Se ha detectado una base de datos SQLite ya procesada en la carpeta.\n"
+                                    + "Puedes importar sus datos a la BD local para verlos junto al resto, o ignorarla y solo importar logs crudos."
+                                color: colors.text || "#e2e8f0"
+                                font.pixelSize: 13
+                                wrapMode: Text.WordWrap
+                            }
+
+                            Repeater {
+                                model: bmsContainer.pendingForeignDbs.length
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    implicitHeight: dbRow.implicitHeight + 16
+                                    radius: 8
+                                    color: colors.graphBg || "#0f172a"
+                                    border.color: colors.border || "#334155"
+                                    border.width: 1
+                                    property var db: bmsContainer.pendingForeignDbs[index]
+
+                                    RowLayout {
+                                        id: dbRow
+                                        anchors.fill: parent
+                                        anchors.margins: 10
+                                        spacing: 12
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 3
+                                            Text {
+                                                text: parent.parent.db ? parent.parent.db.name : ""
+                                                color: colors.text || "#e2e8f0"
+                                                font.pixelSize: 13
+                                                font.bold: true
+                                                elide: Text.ElideMiddle
+                                                Layout.fillWidth: true
+                                            }
+                                            Text {
+                                                text: parent.parent.db
+                                                    ? (parent.parent.db.row_count + " registros · " +
+                                                       parent.parent.db.min_date + " → " + parent.parent.db.max_date)
+                                                    : ""
+                                                color: "#94a3b8"
+                                                font.pixelSize: 11
+                                            }
+                                        }
+
+                                        Button {
+                                            text: "Importar"
+                                            onClicked: {
+                                                bmsContainer.importForeignDbAt(index)
+                                                bmsExternalDbDialog.close()
+                                                bmsImportDialog.open()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Layout.topMargin: 8
+                                Item { Layout.fillWidth: true }
+                                Button {
+                                    text: "Saltar e importar logs"
+                                    onClicked: {
+                                        bmsExternalDbDialog.close()
+                                        bmsImportDialog.open()
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Dialog {
+                        id: bmsImportDialog
+                        title: "Importar logs BMS"
+                        anchors.centerIn: parent
+                        width: Math.min(760, root.width * 0.85)
+                        height: Math.min(560, root.height * 0.85)
+                        modal: true
+                        padding: 16
+
+                        background: Rectangle {
+                            color: colors.surface || "#282840"
+                            radius: 12
+                            border.color: colors.border || "#334155"
+                            border.width: 1
+                        }
+
+                        header: Rectangle {
+                            height: 46
+                            color: "transparent"
+                            Text {
+                                anchors.centerIn: parent
+                                text: "Logs candidatos COM14/COM15"
+                                color: colors.text || "#e2e8f0"
+                                font.pixelSize: 16
+                                font.bold: true
+                            }
+                        }
+
+                        footer: Rectangle {
+                            height: 56
+                            color: "transparent"
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 16
+                                spacing: 10
+                                Button {
+                                    text: "Marcar no procesados"
+                                    onClicked: {
+                                        for (var i = 0; i < bmsImportLogsModel.count; i++) {
+                                            var item = bmsImportLogsModel.get(i)
+                                            bmsImportLogsModel.setProperty(i, "selected", !item.processed)
+                                        }
+                                    }
+                                }
+                                Button {
+                                    text: "Desmarcar todo"
+                                    onClicked: {
+                                        for (var i = 0; i < bmsImportLogsModel.count; i++)
+                                            bmsImportLogsModel.setProperty(i, "selected", false)
+                                    }
+                                }
+                                Item { Layout.fillWidth: true }
+                                Button {
+                                    text: "Cerrar"
+                                    onClicked: bmsImportDialog.close()
+                                }
+                                Button {
+                                    text: "Parsear seleccionados"
+                                    onClicked: {
+                                        bmsContainer.parseSelectedLogs()
+                                        bmsImportDialog.close()
+                                    }
+                                }
+                            }
+                        }
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            spacing: 10
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: bmsContainer.selectedLogsFolder === ""
+                                    ? ""
+                                    : "Carpeta: " + bmsContainer.selectedLogsFolder
+                                color: colors.textSecondary || "#94a3b8"
+                                font.pixelSize: 12
+                                wrapMode: Text.WrapAnywhere
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: bmsContainer.selectedLogsSummary
+                                color: colors.text || "#e2e8f0"
+                                font.pixelSize: 13
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                radius: 8
+                                color: colors.background || "#1e1e2e"
+                                border.color: colors.border || "#334155"
+
+                                ListView {
+                                    anchors.fill: parent
+                                    anchors.margins: 8
+                                    clip: true
+                                    spacing: 6
+                                    model: bmsImportLogsModel
+
+                                    delegate: Rectangle {
+                                        required property int index
+                                        required property string name
+                                        required property string path
+                                        required property string comType
+                                        required property bool processed
+                                        required property bool selected
+
+                                        width: ListView.view.width
+                                        height: 56
+                                        radius: 8
+                                        color: processed ? "#0f3d2e" : (colors.graphBg || "#0f172a")
+                                        border.color: colors.border || "#334155"
+
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            anchors.margins: 10
+                                            spacing: 10
+
+                                            CheckBox {
+                                                checked: selected
+                                                enabled: !processed
+                                                onToggled: bmsImportLogsModel.setProperty(index, "selected", checked)
+                                            }
+
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 2
+                                                Text {
+                                                    text: name + " [" + comType.toUpperCase() + "]"
+                                                    color: colors.text || "#e2e8f0"
+                                                    font.pixelSize: 13
+                                                    font.bold: true
+                                                    elide: Text.ElideMiddle
+                                                    Layout.fillWidth: true
+                                                }
+                                                Text {
+                                                    text: path
+                                                    color: colors.textSecondary || "#94a3b8"
+                                                    font.pixelSize: 11
+                                                    elide: Text.ElideMiddle
+                                                    Layout.fillWidth: true
+                                                }
+                                            }
+
+                                            Rectangle {
+                                                radius: 10
+                                                color: processed ? "#22c55e" : "#475569"
+                                                implicitWidth: processed ? 96 : 84
+                                                implicitHeight: 24
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    text: processed ? "procesado" : "pendiente"
+                                                    color: "#ffffff"
+                                                    font.pixelSize: 11
+                                                    font.bold: true
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     Flickable {
@@ -2721,40 +3234,82 @@ ApplicationWindow {
                                 }
                             }
 
-                            // Parse button
-                            Rectangle {
+                            RowLayout {
                                 Layout.fillWidth: true
-                                height: 42; radius: 8
-                                color: bmsParseMA.containsMouse ? (colors.accent || "#06b6d4") : (colors.primary || "#7c3aed")
-                                Behavior on color { ColorAnimation { duration: 150 } }
+                                spacing: 10
 
-                                Row {
-                                    anchors.centerIn: parent; spacing: 8
-                                    Image {
-                                        source: iconSource("fa5s.database", "#ffffff", 14)
-                                        sourceSize: Qt.size(14, 14); smooth: true
-                                        anchors.verticalCenter: parent.verticalCenter
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    height: 42; radius: 8
+                                    color: bmsParseMA.containsMouse ? (colors.accent || "#06b6d4") : (colors.primary || "#7c3aed")
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+
+                                    Row {
+                                        anchors.centerIn: parent; spacing: 8
+                                        Image {
+                                            source: iconSource("fa5s.database", "#ffffff", 14)
+                                            sourceSize: Qt.size(14, 14); smooth: true
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                        Text {
+                                            text: tr("bms_parse_log")
+                                            color: "#ffffff"; font.pixelSize: 14; font.bold: true
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
                                     }
-                                    Text {
-                                        text: tr("bms_parse_log")
-                                        color: "#ffffff"; font.pixelSize: 14; font.bold: true
-                                        anchors.verticalCenter: parent.verticalCenter
-                                    }
-                                }
-                                MouseArea {
-                                    id: bmsParseMA; anchors.fill: parent; hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        var result = bmsContainer.parseCurrent()
-                                        if (result) {
-                                            bmsStatusText.text = result.error === "already_processed"
-                                                ? "✓ Log ya procesado"
-                                                : result.error !== ""
-                                                    ? "✗ Error: " + result.error
-                                                    : "✓ " + result.rows + " registros insertados"
+                                    MouseArea {
+                                        id: bmsParseMA; anchors.fill: parent; hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            var result = bmsContainer.parseCurrent()
+                                            if (result) {
+                                                bmsStatusText.text = result.error === "already_processed"
+                                                    ? "✓ Log ya procesado — datos cargados desde BD"
+                                                    : result.error !== ""
+                                                        ? "✗ Error: " + result.error
+                                                        : "✓ " + result.rows + " registros insertados correctamente"
+                                            }
                                         }
                                     }
                                 }
+
+                                Rectangle {
+                                    Layout.preferredWidth: 260
+                                    height: 42; radius: 8
+                                    color: bmsFolderMA.containsMouse ? (colors.hover || "#334155") : (colors.surface || "#282840")
+                                    border.color: colors.border || "#334155"
+                                    border.width: 1
+                                    Behavior on color { ColorAnimation { duration: 150 } }
+
+                                    Row {
+                                        anchors.centerIn: parent; spacing: 8
+                                        Image {
+                                            source: iconSource("fa5s.folder-open", colors.text || "#e2e8f0", 14)
+                                            sourceSize: Qt.size(14, 14); smooth: true
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                        Text {
+                                            text: "Seleccionar carpeta/logs"
+                                            color: colors.text || "#e2e8f0"
+                                            font.pixelSize: 13; font.bold: true
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                    }
+                                    MouseArea {
+                                        id: bmsFolderMA; anchors.fill: parent; hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: bmsFolderDialog.open()
+                                    }
+                                }
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                visible: bmsContainer.selectedLogsFolder !== ""
+                                text: "Carpeta seleccionada: " + bmsContainer.selectedLogsFolder + " | " + bmsContainer.selectedLogsSummary
+                                color: colors.textSecondary || "#94a3b8"
+                                font.pixelSize: 12
+                                wrapMode: Text.WrapAnywhere
                             }
 
                             // Status line
@@ -2766,87 +3321,172 @@ ApplicationWindow {
                                 visible: text !== ""
                             }
 
+
+                            // ── Summary stats ──
+                            Row {
+                                spacing: 16
+                                visible: bmsContainer.dbReady && (bmsContainer.totalC2c > 0 || bmsContainer.totalP2c > 0)
+                                Repeater {
+                                    model: [
+                                        { label: "Eventos C2C", value: bmsContainer.totalC2c, color: "#3b82f6" },
+                                        { label: "Eventos P2C", value: bmsContainer.totalP2c, color: "#22c55e" }
+                                    ]
+                                    Row {
+                                        required property var modelData
+                                        spacing: 6
+                                        Rectangle {
+                                            width: 8; height: 8; radius: 4
+                                            color: modelData.color
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                        Text {
+                                            text: modelData.label + ": " + modelData.value
+                                            color: colors.textSecondary || "#94a3b8"
+                                            font.pixelSize: 12
+                                        }
+                                    }
+                                }
+                            }
+
+                            // ── Tabla de periodos de adquisición ──
+                            ListModel { id: periodsModel }
+                            property var selectedPeriods: []
+
+                            function refreshPeriodsTable() {
+                                periodsModel.clear()
+                                var periods = bmsManager.queryAcquisitionPeriods()
+                                for (var i = 0; i < periods.length; i++) {
+                                    periodsModel.append({
+                                        checked: true,
+                                        start: periods[i].start,
+                                        end: periods[i].end,
+                                        n_samples: periods[i].n_samples,
+                                        duration_s: periods[i].duration_s
+                                    })
+                                }
+                                // Por defecto, todos seleccionados
+                                bmsContainer.selectedPeriods = periods.map(function(p) { return {start: p.start, end: p.end} })
+                            }
+
+                            // Llamar al refrescar dashboard
+                            Connections {
+                                target: bmsContainer
+                                function onDbReadyChanged() { if (bmsContainer.dbReady) refreshPeriodsTable() }
+                            }
+                            Component.onCompleted: if (bmsContainer.dbReady) refreshPeriodsTable()
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                height: Math.min(300, 36 + periodsModel.count * 34)
+                                radius: 8
+                                color: (colors.surface || "#282840") + "80"
+                                border.color: colors.border || "#334155"
+                                visible: periodsModel.count > 0
+
+                                ColumnLayout {
+                                    anchors.fill: parent; anchors.margins: 8; spacing: 2
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+                                        Text { text: "Periodo"; font.bold: true; color: colors.text || "#e2e8f0"; Layout.preferredWidth: 180 }
+                                        Text { text: "Inicio"; font.bold: true; color: colors.text || "#e2e8f0"; Layout.preferredWidth: 140 }
+                                        Text { text: "Fin"; font.bold: true; color: colors.text || "#e2e8f0"; Layout.preferredWidth: 140 }
+                                        Text { text: "Duración"; font.bold: true; color: colors.text || "#e2e8f0"; Layout.preferredWidth: 90 }
+                                        Text { text: "Muestras"; font.bold: true; color: colors.text || "#e2e8f0"; Layout.preferredWidth: 80 }
+                                    }
+                                    Repeater {
+                                        model: periodsModel
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+                                            CheckBox {
+                                                checked: model.checked
+                                                onCheckedChanged: {
+                                                    periodsModel.setProperty(index, "checked", checked)
+                                                    // Actualizar lista de seleccionados
+                                                    var sel = []
+                                                    for (var j = 0; j < periodsModel.count; j++) {
+                                                        if (periodsModel.get(j).checked)
+                                                            sel.push({start: periodsModel.get(j).start, end: periodsModel.get(j).end})
+                                                    }
+                                                    bmsContainer.selectedPeriods = sel
+                                                }
+                                            }
+                                            Text { text: (index+1).toString(); color: colors.text || "#e2e8f0"; Layout.preferredWidth: 40 }
+                                            Text { text: model.start; color: colors.textSecondary || "#94a3b8"; Layout.preferredWidth: 140 }
+                                            Text { text: model.end; color: colors.textSecondary || "#94a3b8"; Layout.preferredWidth: 140 }
+                                            Text {
+                                                text: {
+                                                    var d = model.duration_s
+                                                    var h = Math.floor(d/3600)
+                                                    var m = Math.floor((d%3600)/60)
+                                                    var s = Math.floor(d%60)
+                                                    return h+"h "+m+"m "+s+"s"
+                                                }
+                                                color: colors.textSecondary || "#94a3b8"; Layout.preferredWidth: 90
+                                            }
+                                            Text { text: model.n_samples.toString(); color: colors.textSecondary || "#94a3b8"; Layout.preferredWidth: 80 }
+                                        }
+                                    }
+                                }
+                            }
+
                             // ── SOH Overview ──
                             Rectangle {
                                 Layout.fillWidth: true
-                                height: 200; radius: 8
+                                height: 210; radius: 8
                                 color: (colors.surface || "#282840") + "80"
                                 border.color: colors.border || "#334155"
-                                visible: bmsContainer.sohData && bmsContainer.sohData.series && bmsContainer.sohData.series.length > 0
+                                visible: bmsContainer.dbReady &&
+                                         bmsContainer.sohData &&
+                                         bmsContainer.sohData.series &&
+                                         bmsContainer.sohData.series.length > 0 &&
+                                         bmsContainer.sohData.series[0].y &&
+                                         bmsContainer.sohData.series[0].y.length >= 2
 
                                 ColumnLayout {
                                     anchors.fill: parent; anchors.margins: 10; spacing: 4
 
                                     Text {
-                                        text: "SOH R / SOH C vs Tiempo"
+                                        text: "SOH R / SOH C vs Tiempo (batería)"
                                         color: colors.accent || "#06b6d4"
                                         font.pixelSize: 14; font.bold: true
                                     }
 
-                                    Canvas {
-                                        Layout.fillWidth: true; Layout.fillHeight: true
-                                        onPaint: {
-                                            var ctx = getContext("2d")
-                                            var w = width, h = height
-                                            ctx.clearRect(0, 0, w, h)
-                                            if (!bmsContainer.sohData || !bmsContainer.sohData.series) return
+                                    // Empty state
+                                    Text {
+                                        visible: !bmsContainer.sohData ||
+                                                 !bmsContainer.sohData.series ||
+                                                 bmsContainer.sohData.series.length === 0 ||
+                                                 !bmsContainer.sohData.series[0].y ||
+                                                 (bmsContainer.sohData.series[0].y.length < 2)
+                                        text: "Sin datos de parámetros — procesa el log con el botón de arriba"
+                                        color: colors.textSecondary || "#94a3b8"
+                                        font.pixelSize: 12
+                                        Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
+                                        Layout.fillHeight: true
+                                    }
 
-                                            var series = bmsContainer.sohData.series
-                                            var seriesColors = ["#ef4444", "#3b82f6"]
-                                            var pad = { l: 40, r: 10, t: 10, b: 20 }
-                                            var pw = w - pad.l - pad.r
-                                            var ph = h - pad.t - pad.b
-
-                                            // Find ranges
-                                            var yMin = 35, yMax = 100
-                                            var n = 0
-                                            for (var s = 0; s < series.length; s++) {
-                                                n = Math.max(n, series[s].y.length)
-                                            }
-                                            if (n < 2) return
-
-                                            // Grid
-                                            ctx.strokeStyle = (colors.border || "#334155") + "60"
-                                            ctx.lineWidth = 0.5
-                                            for (var g = yMin; g <= yMax; g += 10) {
-                                                var gy = pad.t + ph * (1 - (g - yMin) / (yMax - yMin))
-                                                ctx.beginPath(); ctx.moveTo(pad.l, gy); ctx.lineTo(pad.l + pw, gy); ctx.stroke()
-                                                ctx.fillStyle = colors.textSecondary || "#94a3b8"
-                                                ctx.font = "10px sans-serif"
-                                                ctx.fillText(g + "%", 2, gy + 4)
-                                            }
-
-                                            // Draw series
-                                            for (s = 0; s < series.length; s++) {
-                                                var d = series[s].y
-                                                if (!d || d.length < 2) continue
-                                                ctx.strokeStyle = seriesColors[s % 2]
-                                                ctx.lineWidth = 2
-                                                ctx.beginPath()
-                                                for (var i = 0; i < d.length; i++) {
-                                                    var val = parseFloat(d[i])
-                                                    if (isNaN(val)) continue
-                                                    var x = pad.l + (i / (d.length - 1)) * pw
-                                                    var y = pad.t + ph * (1 - (val - yMin) / (yMax - yMin))
-                                                    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y)
-                                                }
-                                                ctx.stroke()
-                                            }
-
-                                            // Legend
-                                            for (s = 0; s < series.length; s++) {
-                                                ctx.fillStyle = seriesColors[s % 2]
-                                                ctx.fillRect(pad.l + s * 100, pad.t, 10, 3)
-                                                ctx.fillStyle = colors.text || "#e2e8f0"
-                                                ctx.font = "11px sans-serif"
-                                                ctx.fillText(series[s].name, pad.l + s * 100 + 14, pad.t + 10)
-                                            }
-                                        }
-
-                                        Connections {
-                                            target: bmsContainer
-                                            function onSohDataChanged() { parent.requestPaint() }
-                                        }
+                                    Components.LineChartCanvas {
+                                        id: bmsSohCanvas
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        visible: bmsContainer.sohData &&
+                                                 bmsContainer.sohData.series &&
+                                                 bmsContainer.sohData.series.length > 0 &&
+                                                 bmsContainer.sohData.series[0].y &&
+                                                 bmsContainer.sohData.series[0].y.length >= 2
+                                        series: (bmsContainer.sohData && bmsContainer.sohData.series) ? bmsContainer.sohData.series : []
+                                        seriesColors: ["#ef4444", "#3b82f6"]
+                                        borderColor: colors.border || "#334155"
+                                        textColor: colors.text || "#e2e8f0"
+                                        textSecondaryColor: colors.textSecondary || "#94a3b8"
+                                        yLabelSuffix: "%"
+                                        yLabelDecimals: 0
+                                        clampY: true
+                                        yMinClamp: 0
+                                        yMaxClamp: 100
+                                        yPadding: 5
                                     }
                                 }
                             }
@@ -2854,10 +3494,10 @@ ApplicationWindow {
                             // ── Balancing Histogram ──
                             Rectangle {
                                 Layout.fillWidth: true
-                                height: 180; radius: 8
+                                height: 190; radius: 8
                                 color: (colors.surface || "#282840") + "80"
                                 border.color: colors.border || "#334155"
-                                visible: bmsContainer.balancingData && !bmsContainer.balancingData.error
+                                visible: bmsContainer.dbReady && (bmsContainer.totalC2c > 0 || bmsContainer.totalP2c > 0)
 
                                 ColumnLayout {
                                     anchors.fill: parent; anchors.margins: 10; spacing: 4
@@ -2868,8 +3508,20 @@ ApplicationWindow {
                                         font.pixelSize: 14; font.bold: true
                                     }
 
+                                    Text {
+                                        visible: bmsContainer.totalC2c === 0 && bmsContainer.totalP2c === 0
+                                        text: "Sin eventos de balanceo registrados"
+                                        color: colors.textSecondary || "#94a3b8"
+                                        font.pixelSize: 12
+                                        Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
+                                        Layout.fillHeight: true
+                                    }
+
                                     Canvas {
+                                        id: bmsBalHistCanvas
                                         Layout.fillWidth: true; Layout.fillHeight: true
+                                        visible: bmsContainer.totalC2c > 0 || bmsContainer.totalP2c > 0
+                                        onVisibleChanged: if (visible) requestPaint()
                                         onPaint: {
                                             var ctx = getContext("2d")
                                             var w = width, h = height
@@ -2879,7 +3531,7 @@ ApplicationWindow {
                                             var c2ci = bmsContainer.balancingData.c2c_inj || []
                                             var c2cs = bmsContainer.balancingData.c2c_sink || []
                                             var p2ci = bmsContainer.balancingData.p2c_inj || []
-                                            var pad = { l: 35, r: 10, t: 5, b: 20 }
+                                            var pad = { l: 35, r: 10, t: 22, b: 22 }
                                             var pw = w - pad.l - pad.r
                                             var ph = h - pad.t - pad.b
 
@@ -2889,24 +3541,38 @@ ApplicationWindow {
                                                 yMax = Math.max(yMax, (c2ci[i] || 0), (c2cs[i] || 0), (p2ci[i] || 0))
                                             }
 
-                                            var barW = pw / 24 / 3.5
+                                            // Y-axis gridlines + labels
+                                            ctx.strokeStyle = (colors.border || "#334155") + "60"
+                                            ctx.lineWidth = 0.5
+                                            var ySteps = [0, Math.round(yMax / 2), yMax]
+                                            for (var gi = 0; gi < ySteps.length; gi++) {
+                                                var gy = pad.t + ph * (1 - ySteps[gi] / yMax)
+                                                ctx.beginPath(); ctx.moveTo(pad.l, gy); ctx.lineTo(pad.l + pw, gy); ctx.stroke()
+                                                ctx.fillStyle = colors.textSecondary || "#94a3b8"
+                                                ctx.font = "9px sans-serif"
+                                                ctx.textAlign = "right"
+                                                ctx.fillText(ySteps[gi].toString(), pad.l - 3, gy + 3)
+                                            }
+                                            ctx.textAlign = "start"
+
+                                            var barW = pw / 24 / 3.8
                                             for (i = 0; i < 24; i++) {
                                                 var cx = pad.l + (i + 0.5) / 24 * pw
 
                                                 // C2C injected (blue)
                                                 var h1 = ((c2ci[i] || 0) / yMax) * ph
-                                                ctx.fillStyle = "#3b82f680"
-                                                ctx.fillRect(cx - barW * 1.3, pad.t + ph - h1, barW, h1)
+                                                ctx.fillStyle = "#3b82f6cc"
+                                                ctx.fillRect(cx - barW * 1.5, pad.t + ph - h1, barW, Math.max(h1, 0))
 
                                                 // C2C sinked (red)
                                                 var h2 = ((c2cs[i] || 0) / yMax) * ph
-                                                ctx.fillStyle = "#ef444480"
-                                                ctx.fillRect(cx - barW * 0.3, pad.t + ph - h2, barW, h2)
+                                                ctx.fillStyle = "#ef4444cc"
+                                                ctx.fillRect(cx - barW * 0.5, pad.t + ph - h2, barW, Math.max(h2, 0))
 
                                                 // P2C injected (green)
                                                 var h3 = ((p2ci[i] || 0) / yMax) * ph
-                                                ctx.fillStyle = "#22c55e80"
-                                                ctx.fillRect(cx + barW * 0.7, pad.t + ph - h3, barW, h3)
+                                                ctx.fillStyle = "#22c55ecc"
+                                                ctx.fillRect(cx + barW * 0.5, pad.t + ph - h3, barW, Math.max(h3, 0))
 
                                                 // Cell labels
                                                 ctx.fillStyle = colors.textSecondary || "#94a3b8"
@@ -2917,30 +3583,30 @@ ApplicationWindow {
                                             ctx.textAlign = "start"
 
                                             // Legend
-                                            var lx = pad.l + 5, ly = pad.t + 5
+                                            var lx = pad.l + 5, ly = 4
                                             var labels = ["C2C Inj", "C2C Sink", "P2C Inj"]
                                             var cols = ["#3b82f6", "#ef4444", "#22c55e"]
                                             for (i = 0; i < 3; i++) {
                                                 ctx.fillStyle = cols[i]
-                                                ctx.fillRect(lx + i * 80, ly, 10, 10)
+                                                ctx.fillRect(lx + i * 80, ly, 12, 10)
                                                 ctx.fillStyle = colors.text || "#e2e8f0"
                                                 ctx.font = "10px sans-serif"
-                                                ctx.fillText(labels[i], lx + i * 80 + 14, ly + 9)
+                                                ctx.fillText(labels[i], lx + i * 80 + 15, ly + 9)
                                             }
                                         }
 
                                         Connections {
                                             target: bmsContainer
-                                            function onBalancingDataChanged() { parent.requestPaint() }
+                                            function onBalancingDataChanged() { bmsBalHistCanvas.requestPaint() }
                                         }
                                     }
                                 }
                             }
 
-                            // ── Cell Group Selector + Impedance ──
+                            // ── Cell Group Selector ──
                             Row {
                                 spacing: 8
-                                visible: bmsContainer.sohData !== null
+                                visible: bmsContainer.dbReady
                                 Text {
                                     text: "Grupo de Celdas:"
                                     color: colors.text || "#e2e8f0"
@@ -2970,6 +3636,375 @@ ApplicationWindow {
                                             id: cgMA; anchors.fill: parent; hoverEnabled: true
                                             cursorShape: Qt.PointingHandCursor
                                             onClicked: bmsContainer.selectedCellGroup = modelData
+                                        }
+                                    }
+                                }
+                            }
+
+                            // ── Impedance per Cell (R0 + R filtered) ──
+                            Rectangle {
+                                Layout.fillWidth: true
+                                height: 200; radius: 8
+                                color: (colors.surface || "#282840") + "80"
+                                border.color: colors.border || "#334155"
+                                visible: bmsContainer.dbReady &&
+                                         bmsContainer.impedanceData &&
+                                         bmsContainer.impedanceData.series &&
+                                         bmsContainer.impedanceData.series.length > 0
+
+                                ColumnLayout {
+                                    anchors.fill: parent; anchors.margins: 10; spacing: 4
+
+                                    Text {
+                                        text: "Impedancia R0+R Filtrada — Celdas " + bmsContainer.selectedCellGroup + " (mΩ)"
+                                        color: colors.accent || "#06b6d4"
+                                        font.pixelSize: 14; font.bold: true
+                                    }
+
+                                    Text {
+                                        visible: !bmsContainer.impedanceData ||
+                                                 !bmsContainer.impedanceData.series ||
+                                                 bmsContainer.impedanceData.series.length === 0
+                                        text: "Sin datos de impedancia — procesa el log con el botón de arriba"
+                                        color: colors.textSecondary || "#94a3b8"
+                                        font.pixelSize: 12
+                                        Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
+                                        Layout.fillHeight: true
+                                    }
+
+                                    Components.LineChartCanvas {
+                                        id: bmsImpedCanvas
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        visible: bmsContainer.impedanceData &&
+                                                 bmsContainer.impedanceData.series &&
+                                                 bmsContainer.impedanceData.series.length > 0
+                                        series: (bmsContainer.impedanceData && bmsContainer.impedanceData.series)
+                                            ? bmsContainer.impedanceData.series : []
+                                        seriesColors: [
+                                            "#ef4444", "#f97316", "#eab308", "#22c55e",
+                                            "#06b6d4", "#3b82f6", "#8b5cf6", "#ec4899"
+                                        ]
+                                        borderColor: colors.border || "#334155"
+                                        textColor: colors.text || "#e2e8f0"
+                                        textSecondaryColor: colors.textSecondary || "#94a3b8"
+                                        yLabelSuffix: ""
+                                        yLabelDecimals: 0
+                                        clampY: true
+                                        yMinClamp: 0
+                                        yMaxClamp: 999999
+                                        relativePadding: true
+                                        yPaddingFactor: 0.1
+                                        skipNonPositive: true
+                                        lineWidth: 1.5
+                                        legendStep: 52
+                                        legendFontSize: 9
+                                    }
+                                }
+                            }
+
+                            // ── Recalibration Charts ──
+                            Rectangle {
+                                Layout.fillWidth: true
+                                height: 230; radius: 8
+                                color: (colors.surface || "#282840") + "80"
+                                border.color: colors.border || "#334155"
+                                visible: bmsContainer.dbReady &&
+                                         bmsContainer.recalData &&
+                                         bmsContainer.recalData.v_cell &&
+                                         bmsContainer.recalData.v_cell.length > 0
+
+                                ColumnLayout {
+                                    anchors.fill: parent; anchors.margins: 10; spacing: 4
+
+                                    Text {
+                                        text: "Recalibración — V_Cell real vs V_target estimado (mV) por Celda"
+                                        color: colors.accent || "#06b6d4"
+                                        font.pixelSize: 13; font.bold: true
+                                    }
+
+                                    Canvas {
+                                        id: recalVCanvas
+                                        Layout.fillWidth: true; Layout.fillHeight: true
+                                        visible: bmsContainer.recalData && bmsContainer.recalData.v_cell && bmsContainer.recalData.v_cell.length > 0
+                                        onVisibleChanged: if (visible) requestPaint()
+                                        onPaint: {
+                                            var ctx = getContext("2d")
+                                            var w = width, h = height
+                                            ctx.clearRect(0, 0, w, h)
+                                            var d = bmsContainer.recalData
+                                            if (!d || !d.v_cell || d.v_cell.length === 0) return
+                                            var vArr = d.v_cell, vtArr = d.vt_estim
+                                            var pad = { l: 48, r: 12, t: 20, b: 22 }
+                                            var pw = w - pad.l - pad.r, ph = h - pad.t - pad.b
+                                            // Auto-scale centered on data range
+                                            var yMin = Infinity, yMax = -Infinity
+                                            for (var i = 0; i < 24; i++) {
+                                                yMin = Math.min(yMin, vArr[i], vtArr[i])
+                                                yMax = Math.max(yMax, vArr[i], vtArr[i])
+                                            }
+                                            var mg = (yMax - yMin) * 0.08 || 50
+                                            yMin = Math.floor((yMin - mg) / 50) * 50
+                                            yMax = Math.ceil((yMax + mg) / 50) * 50
+                                            var yRange = yMax - yMin
+                                            // Grid: 4 horizontal lines
+                                            ctx.strokeStyle = "#334155"; ctx.lineWidth = 0.5
+                                            ctx.fillStyle = "#94a3b8"; ctx.font = "9px sans-serif"; ctx.textAlign = "right"
+                                            for (var g = 0; g <= 4; g++) {
+                                                var gy = pad.t + ph * g / 4
+                                                var gv = yMax - yRange * g / 4
+                                                ctx.beginPath(); ctx.moveTo(pad.l, gy); ctx.lineTo(pad.l + pw, gy); ctx.stroke()
+                                                ctx.fillText(Math.round(gv), pad.l - 3, gy + 3)
+                                            }
+                                            ctx.textAlign = "center"
+                                            var bw = pw / 24 / 2.4
+                                            for (i = 0; i < 24; i++) {
+                                                var cx = pad.l + (i + 0.5) / 24 * pw
+                                                var hv = (vArr[i] - yMin) / yRange * ph
+                                                ctx.fillStyle = "#3b82f6cc"
+                                                ctx.fillRect(cx - bw, pad.t + ph - hv, bw, Math.max(hv, 0))
+                                                var hvt = (vtArr[i] - yMin) / yRange * ph
+                                                ctx.fillStyle = "#f97316cc"
+                                                ctx.fillRect(cx, pad.t + ph - hvt, bw, Math.max(hvt, 0))
+                                                ctx.fillStyle = "#94a3b8"; ctx.font = "8px sans-serif"
+                                                ctx.fillText(i + 1, cx, pad.t + ph + 14)
+                                            }
+                                            // Legend
+                                            ctx.textAlign = "left"
+                                            ctx.fillStyle = "#3b82f6"; ctx.fillRect(pad.l, 5, 12, 9)
+                                            ctx.fillStyle = "#e2e8f0"; ctx.font = "10px sans-serif"
+                                            ctx.fillText("V_Cell", pad.l + 16, 13)
+                                            ctx.fillStyle = "#f97316"; ctx.fillRect(pad.l + 70, 5, 12, 9)
+                                            ctx.fillStyle = "#e2e8f0"
+                                            ctx.fillText("V_target", pad.l + 86, 13)
+                                        }
+                                        Connections {
+                                            target: bmsContainer
+                                            function onRecalDataChanged() { recalVCanvas.requestPaint() }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                height: 230; radius: 8
+                                color: (colors.surface || "#282840") + "80"
+                                border.color: colors.border || "#334155"
+                                visible: bmsContainer.dbReady &&
+                                         bmsContainer.recalData &&
+                                         bmsContainer.recalData.initial_soc &&
+                                         bmsContainer.recalData.initial_soc.length > 0
+
+                                ColumnLayout {
+                                    anchors.fill: parent; anchors.margins: 10; spacing: 4
+
+                                    Text {
+                                        text: "Recalibración — SOC Inicial vs SOC Recalibrado (%) por Celda"
+                                        color: colors.accent || "#06b6d4"
+                                        font.pixelSize: 13; font.bold: true
+                                    }
+
+                                    Canvas {
+                                        id: recalSocCanvas
+                                        Layout.fillWidth: true; Layout.fillHeight: true
+                                        visible: bmsContainer.recalData && bmsContainer.recalData.initial_soc && bmsContainer.recalData.initial_soc.length > 0
+                                        onVisibleChanged: if (visible) requestPaint()
+                                        onPaint: {
+                                            var ctx = getContext("2d")
+                                            var w = width, h = height
+                                            ctx.clearRect(0, 0, w, h)
+                                            var d = bmsContainer.recalData
+                                            if (!d || !d.initial_soc || d.initial_soc.length === 0) return
+                                            var siArr = d.initial_soc, srArr = d.recal_soc
+                                            var pad = { l: 48, r: 12, t: 20, b: 22 }
+                                            var pw = w - pad.l - pad.r, ph = h - pad.t - pad.b
+                                            // Auto-scale — include 0 as baseline
+                                            var yMin = 0, yMax = 0
+                                            for (var i = 0; i < 24; i++) {
+                                                yMin = Math.min(yMin, siArr[i], srArr[i])
+                                                yMax = Math.max(yMax, siArr[i], srArr[i])
+                                            }
+                                            var mg = (yMax - yMin) * 0.08 || 10
+                                            yMin = Math.floor((yMin - mg) / 25) * 25
+                                            yMax = Math.ceil((yMax + mg) / 25) * 25
+                                            var yRange = yMax - yMin
+                                            // Baseline at y=0
+                                            var y0 = pad.t + ph * (1 - (0 - yMin) / yRange)
+                                            // Grid
+                                            ctx.strokeStyle = "#334155"; ctx.lineWidth = 0.5
+                                            ctx.fillStyle = "#94a3b8"; ctx.font = "9px sans-serif"; ctx.textAlign = "right"
+                                            for (var g = 0; g <= 4; g++) {
+                                                var gy = pad.t + ph * g / 4
+                                                var gv = yMax - yRange * g / 4
+                                                ctx.beginPath(); ctx.moveTo(pad.l, gy); ctx.lineTo(pad.l + pw, gy); ctx.stroke()
+                                                ctx.fillText(Math.round(gv) + "%", pad.l - 3, gy + 3)
+                                            }
+                                            // Zero baseline emphasized
+                                            ctx.strokeStyle = "#64748b"; ctx.lineWidth = 1
+                                            ctx.beginPath(); ctx.moveTo(pad.l, y0); ctx.lineTo(pad.l + pw, y0); ctx.stroke()
+                                            ctx.textAlign = "center"
+                                            var bw = pw / 24 / 2.4
+                                            for (i = 0; i < 24; i++) {
+                                                var cx = pad.l + (i + 0.5) / 24 * pw
+                                                // Initial SOC bar (green) — from 0 upward or downward
+                                                var viVal = siArr[i]
+                                                var yi = pad.t + ph * (1 - (viVal - yMin) / yRange)
+                                                ctx.fillStyle = "#22c55ecc"
+                                                ctx.fillRect(cx - bw, Math.min(y0, yi), bw, Math.abs(y0 - yi))
+                                                // Recal SOC bar (red)
+                                                var vrVal = srArr[i]
+                                                var yr = pad.t + ph * (1 - (vrVal - yMin) / yRange)
+                                                ctx.fillStyle = "#ef4444cc"
+                                                ctx.fillRect(cx, Math.min(y0, yr), bw, Math.abs(y0 - yr))
+                                                // Cell index label — always at bottom
+                                                ctx.fillStyle = "#94a3b8"; ctx.font = "8px sans-serif"
+                                                ctx.fillText(i + 1, cx, pad.t + ph + 14)
+                                            }
+                                            // Legend
+                                            ctx.textAlign = "left"
+                                            ctx.fillStyle = "#22c55e"; ctx.fillRect(pad.l, 5, 12, 9)
+                                            ctx.fillStyle = "#e2e8f0"; ctx.font = "10px sans-serif"
+                                            ctx.fillText("SOC Inicial", pad.l + 16, 13)
+                                            ctx.fillStyle = "#ef4444"; ctx.fillRect(pad.l + 88, 5, 12, 9)
+                                            ctx.fillStyle = "#e2e8f0"
+                                            ctx.fillText("SOC Recalibrado", pad.l + 104, 13)
+                                        }
+                                        Connections {
+                                            target: bmsContainer
+                                            function onRecalDataChanged() { recalSocCanvas.requestPaint() }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // ── COM14 System Timeline ──
+                            Rectangle {
+                                Layout.fillWidth: true
+                                height: 180; radius: 8
+                                color: (colors.surface || "#282840") + "80"
+                                border.color: colors.border || "#334155"
+                                visible: bmsContainer.dbReady &&
+                                         bmsContainer.timelineData &&
+                                         bmsContainer.timelineData.events &&
+                                         bmsContainer.timelineData.events.length > 0
+
+                                ColumnLayout {
+                                    anchors.fill: parent; anchors.margins: 10; spacing: 4
+
+                                    Text {
+                                        text: {
+                                            if (!bmsContainer.timelineData || !bmsContainer.timelineData.events)
+                                                return "Cronología de Estados (COM14)"
+                                            var n = bmsContainer.timelineData.events.length
+                                            return "Cronología de Estados del Sistema (COM14) — " + n + " transiciones"
+                                        }
+                                        color: colors.accent || "#06b6d4"
+                                        font.pixelSize: 13; font.bold: true
+                                    }
+
+                                    Canvas {
+                                        id: timelineCanvas
+                                        Layout.fillWidth: true; Layout.fillHeight: true
+                                        visible: bmsContainer.timelineData && bmsContainer.timelineData.events && bmsContainer.timelineData.events.length > 0
+                                        onVisibleChanged: if (visible) requestPaint()
+                                        onPaint: {
+                                            var ctx = getContext("2d")
+                                            ctx.clearRect(0, 0, width, height)
+                                            var d = bmsContainer.timelineData
+                                            if (!d || !d.events || d.events.length === 0) return
+
+                                            var pad = { l: 70, r: 20, t: 20, b: 28 }
+                                            var pw = width - pad.l - pad.r
+                                            var ph = height - pad.t - pad.b
+                                            if (pw <= 0 || ph <= 0) return
+
+                                            var tmin = d.t_min_ms
+                                            var tmax = d.t_max_ms
+                                            if (tmax <= tmin) tmax = tmin + 1000
+                                            var span = tmax - tmin
+
+                                            // Two rows: STATE (top), BALANCE (bottom)
+                                            var rowH = ph / 2
+                                            var rowPad = 8
+                                            var y_state = pad.t + rowPad
+                                            var y_balance = pad.t + rowH + rowPad
+
+                                            // Row labels
+                                            ctx.fillStyle = "#e2e8f0"; ctx.font = "11px sans-serif"
+                                            ctx.textAlign = "right"; ctx.textBaseline = "middle"
+                                            ctx.fillText("Estado", pad.l - 8, y_state + (rowH - 2*rowPad) / 2)
+                                            ctx.fillText("Balance", pad.l - 8, y_balance + (rowH - 2*rowPad) / 2)
+
+                                            // Axis line
+                                            ctx.strokeStyle = "#475569"; ctx.lineWidth = 1
+                                            ctx.beginPath()
+                                            ctx.moveTo(pad.l, pad.t + ph)
+                                            ctx.lineTo(pad.l + pw, pad.t + ph)
+                                            ctx.stroke()
+
+                                            // Colors for each value
+                                            function colorFor(type, value) {
+                                                if (type === "STATE") {
+                                                    if (value === "OPERATIONAL") return "#22c55e"
+                                                    if (value === "STANDBY") return "#f59e0b"
+                                                    if (value === "INITIALIZED") return "#3b82f6"
+                                                    return "#64748b"
+                                                } else {
+                                                    if (value === "ENABLE") return "#06b6d4"
+                                                    if (value === "DISABLE") return "#6b7280"
+                                                    return "#64748b"
+                                                }
+                                            }
+
+                                            // Build segments: for each type, sort events by time, draw spans
+                                            function drawRow(type, yTop, rowHeight) {
+                                                var segs = []
+                                                for (var i = 0; i < d.events.length; i++) {
+                                                    if (d.events[i].type === type) segs.push(d.events[i])
+                                                }
+                                                if (segs.length === 0) return
+                                                for (var j = 0; j < segs.length; j++) {
+                                                    var ev = segs[j]
+                                                    var tStart = ev.ts_ms
+                                                    var tEnd = (j + 1 < segs.length) ? segs[j + 1].ts_ms : tmax
+                                                    var x1 = pad.l + ((tStart - tmin) / span) * pw
+                                                    var x2 = pad.l + ((tEnd - tmin) / span) * pw
+                                                    var w = Math.max(2, x2 - x1)
+                                                    ctx.fillStyle = colorFor(type, ev.value)
+                                                    ctx.fillRect(x1, yTop, w, rowHeight)
+                                                    // Label if wide enough
+                                                    if (w > 40) {
+                                                        ctx.fillStyle = "#0f172a"
+                                                        ctx.font = "10px sans-serif"
+                                                        ctx.textAlign = "left"; ctx.textBaseline = "middle"
+                                                        ctx.fillText(ev.value, x1 + 4, yTop + rowHeight / 2)
+                                                    }
+                                                }
+                                            }
+
+                                            var barH = rowH - 2 * rowPad
+                                            drawRow("STATE", y_state, barH)
+                                            drawRow("BALANCE", y_balance, barH)
+
+                                            // Time axis labels (start, middle, end)
+                                            ctx.fillStyle = "#94a3b8"; ctx.font = "9px sans-serif"
+                                            ctx.textAlign = "left"; ctx.textBaseline = "top"
+                                            function fmtTs(ms) {
+                                                var dt = new Date(ms)
+                                                var pad2 = function(n) { return (n < 10 ? "0" : "") + n }
+                                                return dt.getFullYear() + "-" + pad2(dt.getMonth() + 1) + "-" + pad2(dt.getDate())
+                                                       + " " + pad2(dt.getHours()) + ":" + pad2(dt.getMinutes())
+                                            }
+                                            ctx.fillText(fmtTs(tmin), pad.l, pad.t + ph + 4)
+                                            ctx.textAlign = "center"
+                                            ctx.fillText(fmtTs(tmin + span / 2), pad.l + pw / 2, pad.t + ph + 4)
+                                            ctx.textAlign = "right"
+                                            ctx.fillText(fmtTs(tmax), pad.l + pw, pad.t + ph + 4)
+                                        }
+                                        Connections {
+                                            target: bmsContainer
+                                            function onTimelineDataChanged() { timelineCanvas.requestPaint() }
                                         }
                                     }
                                 }
@@ -3005,11 +4040,19 @@ ApplicationWindow {
                                             id: expBtnMA; anchors.fill: parent; hoverEnabled: true
                                             cursorShape: Qt.PointingHandCursor
                                             onClicked: {
-                                                var meta = graphManager.getGraphMeta(panel.graphId)
-                                                var logDir = meta.log_file.replace(/[^/\\]*$/, "")
-                                                var outPath = logDir + "CSV_tables/" + modelData + ".csv"
-                                                var r = bmsManager.exportTableCsv(modelData, outPath)
-                                                bmsStatusText.text = r.error ? "✗ " + r.error : "✓ " + r.rows + " filas → " + outPath
+                                                var logDir
+                                                if (panel.bmsStandalone) {
+                                                    logDir = panel.bmsStandaloneFolder.replace(/\\/g, "/")
+                                                    if (logDir.charAt(logDir.length - 1) !== "/") logDir += "/"
+                                                } else {
+                                                    var meta = graphManager.getGraphMeta(panel.graphId)
+                                                    logDir = meta.log_file.replace(/[^/\\]*$/, "")
+                                                }
+                                                bmsSaveTableCsvDialog.pendingTable = modelData
+                                                bmsSaveTableCsvDialog.statusCallback = function(m) { bmsStatusText.text = m }
+                                                bmsSaveTableCsvDialog.currentFolder = "file:///" + logDir
+                                                bmsSaveTableCsvDialog.selectedFile = "file:///" + logDir + bmsManager.fileStemFor(modelData) + ".csv"
+                                                bmsSaveTableCsvDialog.open()
                                             }
                                         }
                                     }
@@ -3018,6 +4061,1310 @@ ApplicationWindow {
 
                             // Spacer
                             Item { Layout.fillHeight: true }
+                        }
+                    }
+                }
+
+                // ═══════════════════════════════════════
+                //  ANÁLISIS COM15 (Tab 2) — replica mejorada de HMI.py
+                // ═══════════════════════════════════════
+                Rectangle {
+                    id: bmsAnalysisContainer
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    radius: 8
+                    color: colors.graphBg || "#0f172a"
+                    clip: true
+                    visible: panel.isBms && panel.bmsCurrentTab === 2 && panel.comSubtype === "com15"
+
+                    // State
+                    property int subTab: 0          // 0=SOH 1=Impedancia 2=EOC/EOD 3=SOC/Q 4=Balanceo
+                    property int familyIndex: 0
+                    property bool useTime: true      // false = usar índice (ciclos)
+                    property string group: "1-8"
+                    property var familyMeta: [
+                        { label: "F1 SOH R y SOH C", subTab: 0, supportsTime: true,  supportsGroup: true,  defaultGroup: "1-8",
+                          desc: "F1 · SOH por celda\n\nEstado de salud resistivo (SOH R) y capacitivo (SOH C) calculado por celda a partir de las medidas EOC/EOD.\n\nContiene 2 gráficas:\n  • SOH R (%) por celda — degradación resistiva\n  • SOH C (%) por celda — pérdida de capacidad\n\nUna línea por celda del grupo seleccionado (1-8, 9-16 o 17-24). Eje X conmutable Tiempo/Ciclos." },
+                        { label: "F2 Impedancia R+R0", subTab: 1, supportsTime: true,  supportsGroup: true,  defaultGroup: "1-8",
+                          desc: "F2 · Impedancia filtrada\n\nComponentes de la impedancia interna obtenidos por el filtro de Kalman del BMS.\n\nContiene 3 gráficas:\n  • R0 (mΩ) — resistencia óhmica instantánea\n  • R (mΩ) — resistencia de polarización\n  • R + R0 (mΩ) — impedancia total equivalente\n\nUna línea por celda del grupo seleccionado." },
+                        { label: "F3 EOC/EOD Voltaje", subTab: 2, supportsTime: true,  supportsGroup: true,  defaultGroup: "1-8",
+                          desc: "F3 · Eventos EOC / EOD (Voltaje)\n\nInstantáneas de tensión al final de carga (EOC) y al final de descarga (EOD) de cada celda.\n\nContiene 2 gráficas:\n  • Tensión celda (mV) — EOC y EOD superpuestos\n  • SOC (%) — porcentaje al final de carga/descarga\n\nÚtil para ver dispersión de celdas en los extremos del ciclo." },
+                        { label: "F4 SOC EOC/EOD", subTab: 3, supportsTime: true,  supportsGroup: true,  defaultGroup: "1-8",
+                          desc: "F4 · SOC y Carga\n\nEstado de carga y carga acumulada derivados del filtro del BMS.\n\nContiene 2 gráficas:\n  • SOC Inicial / Final (%) — soc_ini y soc_fin por celda\n  • Q filtrada (C) — carga acumulada estimada\n\nPermite comparar deriva de capacidad entre celdas del grupo." },
+                        { label: "F5 Balanceo C2C/P2C", subTab: 4, supportsTime: false, supportsGroup: true,  defaultGroup: "1-8",
+                          desc: "F5 · Balanceo\n\nHistograma agregado de eventos de balanceo celda-a-celda (C2C) y paquete-a-celda (P2C) para las 24 celdas del grupo.\n\nContiene 2 gráficas de barras + totales:\n  • C2C — Inyectado / Sinked por celda\n  • P2C — Inyectado por celda\n  • Totales del grupo y globales (Inj, Sink)\n\nEje X = identificador de celda (1-24). La opción Tiempo no aplica aquí." },
+                        { label: "F6 SOH Bateria", subTab: 5, supportsTime: true,  supportsGroup: false, defaultGroup: "1-8",
+                          desc: "F6 · SOH de la batería completa\n\nEvolución del SOH agregado de toda la batería (no por celda).\n\nContiene 1 gráfica:\n  • SOH_R (%) y SOH_C (%) superpuestos en el tiempo\n\nEl valor instantáneo más reciente se muestra en la cabecera (R=..%  C=..%)." },
+                        { label: "F7 Q SRAM/Recal", subTab: 6, supportsTime: true,  supportsGroup: true,  defaultGroup: "1-8",
+                          desc: "F7 · Q SRAM y Recalibraciones\n\nCarga almacenada en la SRAM del BMS y eventos de recalibración (ajuste V_celda ↔ Vt estimada).\n\nContiene 2 gráficas:\n  • Q SRAM (C) por celda — con marcadores en eventos de recalibración\n  • Recalibración — V_celda vs Vt_estim (mV) como scatter\n\nIdeal para detectar ajustes automáticos del modelo del filtro." }
+                    ]
+
+                    // Data stores per sub-tab
+                    property var sohPerCell: null
+                    property var sohBattery: null
+                    property var impedance: null
+                    property var eocEod: null
+                    property var socData: null
+                    property var qData: null
+                    property var balHist: null
+                    property var recalData: null
+
+                    onVisibleChanged: {
+                        if (visible && bmsContainer.dbReady) {
+                            applyFamilyPreset()
+                            sohBattery = bmsManager.querySohBattery()
+                            loadSubTab()
+                        }
+                    }
+                    onFamilyIndexChanged: {
+                        applyFamilyPreset()
+                    }
+                    onSubTabChanged: { if (visible && bmsContainer.dbReady) loadSubTab() }
+                    onGroupChanged: { if (visible && bmsContainer.dbReady) loadSubTab() }
+
+                    function activeFamilyMeta() {
+                        var i = Math.max(0, Math.min(familyMeta.length - 1, familyIndex))
+                        return familyMeta[i]
+                    }
+
+                    function applyFamilyPreset() {
+                        var m = activeFamilyMeta()
+                        subTab = Number(m.subTab)
+                        if (m.supportsTime === false) useTime = true
+                        if (m.supportsGroup && m.defaultGroup) group = m.defaultGroup
+                    }
+
+                    function loadSubTab() {
+                        if (subTab === 0) {
+                            sohPerCell = bmsManager.querySohPerCell(group, JSON.stringify(bmsContainer.selectedPeriods))
+                            sohBattery = bmsManager.querySohBattery()
+                        }
+                        else if (subTab === 1) impedance = bmsManager.queryRR0ByCell(group, JSON.stringify(bmsContainer.selectedPeriods))
+                        else if (subTab === 2) eocEod = bmsManager.queryEocEodSeries(group, JSON.stringify(bmsContainer.selectedPeriods))
+                        else if (subTab === 3) {
+                            socData = bmsManager.querySocEocEodSeries(group, JSON.stringify(bmsContainer.selectedPeriods))
+                            qData   = bmsManager.queryQPerCell(group, JSON.stringify(bmsContainer.selectedPeriods))
+                        }
+                        else if (subTab === 4) balHist = bmsManager.queryBalancingHistogram()
+                        else if (subTab === 5) sohBattery = bmsManager.querySohBattery()
+                        else if (subTab === 6) {
+                            qData    = bmsManager.queryQPerCell(group, JSON.stringify(bmsContainer.selectedPeriods))
+                            recalData = bmsManager.queryRecalibration(group, JSON.stringify(bmsContainer.selectedPeriods))
+                        }
+                    }
+
+                    function groupBounds() {
+                        var p = (group || "1-8").split("-")
+                        var lo = Number(p[0])
+                        var hi = Number(p[1])
+                        if (isNaN(lo) || isNaN(hi)) return { lo: 1, hi: 8 }
+                        if (lo > hi) {
+                            var t = lo
+                            lo = hi
+                            hi = t
+                        }
+                        lo = Math.max(1, Math.min(24, lo))
+                        hi = Math.max(1, Math.min(24, hi))
+                        return { lo: lo, hi: hi }
+                    }
+
+                    function sumRange(arr, lo, hi) {
+                        if (!arr || arr.length === 0) return 0
+                        var sum = 0
+                        for (var i = lo - 1; i <= hi - 1; i++) {
+                            sum += Number(arr[i] || 0)
+                        }
+                        return sum
+                    }
+
+                    function balanceTotalsForGroup() {
+                        var d = balHist
+                        if (!d || d.error) {
+                            return { c2cInj: 0, c2cSink: 0, p2cInj: 0 }
+                        }
+                        var b = groupBounds()
+                        return {
+                            c2cInj: sumRange(d.c2c_inj || [], b.lo, b.hi),
+                            c2cSink: sumRange(d.c2c_sink || [], b.lo, b.hi),
+                            p2cInj: sumRange(d.p2c_inj || [], b.lo, b.hi),
+                        }
+                    }
+
+                    function balanceTotalsGlobal() {
+                        var d = balHist
+                        if (!d || d.error) {
+                            return { c2cInj: 0, c2cSink: 0, p2cInj: 0 }
+                        }
+                        return {
+                            c2cInj: sumRange(d.c2c_inj || [], 1, 24),
+                            c2cSink: sumRange(d.c2c_sink || [], 1, 24),
+                            p2cInj: sumRange(d.p2c_inj || [], 1, 24),
+                        }
+                    }
+
+                    function familyTables() {
+                        switch (familyIndex) {
+                        case 0: return ["soh", "cell_params"]
+                        case 1: return ["cell_params"]
+                        case 2: return ["soh"]
+                        case 3: return ["soh", "q_sram"]
+                        case 4: return ["balance_c2c", "balance_p2c"]
+                        case 5: return ["cell_params"]
+                        case 6: return ["soh", "q_sram", "recalibration"]
+                        default: return []
+                        }
+                    }
+
+                    // ── shared JS helpers embedded as functions ──
+                    // (called from Canvas onPaint)
+                    function drawGrid(ctx, pad, w, h, yMin, yMax, yUnit) {
+                        var ph = h - pad.t - pad.b
+                        var pw = w - pad.l - pad.r
+                        var steps = 5
+                        ctx.strokeStyle = "#334155" + "80"
+                        ctx.lineWidth = 0.5
+                        for (var i = 0; i <= steps; i++) {
+                            var gv = yMin + (yMax - yMin) * i / steps
+                            var gy = pad.t + ph * (1 - i / steps)
+                            ctx.beginPath(); ctx.moveTo(pad.l, gy); ctx.lineTo(pad.l + pw, gy); ctx.stroke()
+                            ctx.fillStyle = "#94a3b8"
+                            ctx.font = "9px sans-serif"
+                            ctx.textAlign = "right"
+                            ctx.fillText(gv.toFixed(1) + yUnit, pad.l - 3, gy + 3)
+                        }
+                        ctx.textAlign = "start"
+                    }
+
+                    function drawScatterSeries(ctx, pad, w, h, series, seriesColors, useIdx, yMin, yMax) {
+                        var ph = h - pad.t - pad.b
+                        var pw = w - pad.l - pad.r
+                        var yRange = yMax - yMin || 1
+                        // find x range
+                        var xMin = Infinity
+                        var xMax = -Infinity
+                        for (var s = 0; s < series.length; s++) {
+                            var d0 = series[s].y || []
+                            for (var j = 0; j < d0.length; j++) {
+                                var xv0 = bmsAnalysisContainer.pointXValue(series[s], j, useIdx)
+                                if (!isNaN(xv0)) {
+                                    xMin = Math.min(xMin, xv0)
+                                    xMax = Math.max(xMax, xv0)
+                                }
+                            }
+                        }
+                        if (xMin === Infinity || xMax === -Infinity || xMax <= xMin) {
+                            xMin = 0; xMax = 1
+                        }
+                        for (s = 0; s < series.length; s++) {
+                            var d = series[s].y
+                            if (!d || d.length === 0) continue
+                            ctx.fillStyle = seriesColors[s % seriesColors.length]
+                            for (var i = 0; i < d.length; i++) {
+                                var val = parseFloat(d[i])
+                                if (isNaN(val)) continue
+                                var xv = bmsAnalysisContainer.pointXValue(series[s], i, useIdx)
+                                var px = pad.l + ((xv - xMin) / (xMax - xMin)) * pw
+                                var py = pad.t + ph * (1 - (val - yMin) / yRange)
+                                ctx.beginPath(); ctx.arc(px, py, 2.5, 0, Math.PI * 2); ctx.fill()
+                            }
+                        }
+                    }
+
+                    function drawTrendLine(ctx, pad, w, h, xs, ys, color, yMin, yMax) {
+                        if (!xs || xs.length < 2) return
+                        var ph = h - pad.t - pad.b
+                        var pw = w - pad.l - pad.r
+                        var yRange = yMax - yMin || 1
+                        // Least squares
+                        var n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0
+                        for (var i = 0; i < xs.length; i++) {
+                            var xv = xs[i], yv = parseFloat(ys[i])
+                            if (isNaN(yv)) continue
+                            sx += xv; sy += yv; sxx += xv*xv; sxy += xv*yv; n++
+                        }
+                        if (n < 2) return
+                        var den = n * sxx - sx * sx
+                        if (Math.abs(den) < 1e-10) return
+                        var m = (n * sxy - sx * sy) / den
+                        var b = (sy - m * sx) / n
+                        var xMin = Infinity, xMax = -Infinity
+                        for (i = 0; i < xs.length; i++) {
+                            xMin = Math.min(xMin, xs[i])
+                            xMax = Math.max(xMax, xs[i])
+                        }
+                        if (xMin === Infinity || xMax <= xMin) return
+                        var y0 = m * xMin + b
+                        var y1 = m * xMax + b
+                        ctx.strokeStyle = color; ctx.lineWidth = 2
+                        ctx.beginPath()
+                        ctx.moveTo(pad.l,
+                                   pad.t + ph * (1 - (y0 - yMin) / yRange))
+                        ctx.lineTo(pad.l + pw,
+                                   pad.t + ph * (1 - (y1 - yMin) / yRange))
+                        ctx.stroke()
+                    }
+
+                    function parseTsMs(ts) {
+                        if (!ts) return NaN
+                        var ms = Date.parse(ts)
+                        if (isNaN(ms)) ms = Date.parse(String(ts).replace(" ", "T"))
+                        return ms
+                    }
+
+                    function pointXValue(series, i, useIdx) {
+                        if (useIdx) {
+                            if (series && series.idx && series.idx.length > i) {
+                                var idxVal = Number(series.idx[i])
+                                return isNaN(idxVal) ? i : idxVal
+                            }
+                            return i
+                        }
+                        if (series && series.ts && series.ts.length > i) {
+                            var ms = parseTsMs(series.ts[i])
+                            if (!isNaN(ms)) return ms
+                        }
+                        if (series && series.x && series.x.length > i) {
+                            var xval = series.x[i]
+                            if (typeof xval === "number") return xval
+                            ms = parseTsMs(xval)
+                            if (!isNaN(ms)) return ms
+                        }
+                        return i
+                    }
+
+                    // Returns the X array for a pyqtgraph BMS chart according to useTime:
+                    //   useTime=false → sequential index 0..N-1 (concatenated)
+                    //   useTime=true  → Unix seconds decoded from src.ts[] strings
+                    //                    (pyqtgraph DateAxisItem will format them)
+                    function xArray(src) {
+                        var yvals = (src && src.y) || []
+                        var arr = []
+                        if (bmsAnalysisContainer.useTime && src && src.ts && src.ts.length === yvals.length) {
+                            for (var i = 0; i < yvals.length; i++) {
+                                var ms = parseTsMs(src.ts[i])
+                                arr.push(isNaN(ms) ? i : ms / 1000.0)
+                            }
+                        } else {
+                            for (var j = 0; j < yvals.length; j++) arr.push(j)
+                        }
+                        return arr
+                    }
+
+                    function drawLegend(ctx, pad, series, seriesColors) {
+                        var lx = pad.l, ly = 3
+                        for (var s = 0; s < series.length; s++) {
+                            ctx.fillStyle = seriesColors[s % seriesColors.length]
+                            ctx.beginPath(); ctx.arc(lx + s * 56 + 5, ly + 5, 4, 0, Math.PI * 2); ctx.fill()
+                            ctx.fillStyle = "#e2e8f0"
+                            ctx.font = "9px sans-serif"
+                            ctx.fillText(series[s].name, lx + s * 56 + 12, ly + 9)
+                        }
+                    }
+
+                    // ── Layout ──
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 8
+
+                        // ── Header + sub-tab bar ──
+                        Row {
+                            spacing: 8
+                            Layout.fillWidth: true
+
+                            Text {
+                                text: "📊 Análisis COM15"
+                                color: colors.text || "#e2e8f0"
+                                font.pixelSize: 16; font.bold: true
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+
+                            // Mode toggle Time/Cycles
+                            Rectangle {
+                                width: 130; height: 28; radius: 6
+                                visible: bmsAnalysisContainer.activeFamilyMeta().supportsTime
+                                color: colors.surface || "#282840"
+                                border.color: colors.border || "#334155"
+                                anchors.verticalCenter: parent.verticalCenter
+
+                                ToolTip.visible: modeHover.hovered
+                                ToolTip.delay: 400
+                                ToolTip.timeout: 10000
+                                ToolTip.text: "Modo del eje X de las gráficas:\n\n• Tiempo — ticks reales (hh:mm, día) según el timestamp de cada muestra. Se ven huecos cuando hay cortes de log.\n\n• Ciclos — índice secuencial 0..N-1 concatenando todas las muestras sin huecos (cómodo para comparar número de eventos)."
+                                HoverHandler { id: modeHover }
+                                Row {
+                                    anchors.fill: parent
+
+                                    Rectangle {
+                                        width: parent.width / 2; height: parent.height
+                                        radius: 6
+                                        color: bmsAnalysisContainer.useTime
+                                            ? (colors.accent || "#06b6d4") + "40" : "transparent"
+                                        Text {
+                                            anchors.centerIn: parent; text: "Tiempo"
+                                            color: bmsAnalysisContainer.useTime
+                                                ? (colors.accent || "#06b6d4") : (colors.textSecondary || "#94a3b8")
+                                            font.pixelSize: 11
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                            onClicked: bmsAnalysisContainer.useTime = true
+                                        }
+                                    }
+                                    Rectangle {
+                                        width: parent.width / 2; height: parent.height
+                                        radius: 6
+                                        color: !bmsAnalysisContainer.useTime
+                                            ? (colors.accent || "#06b6d4") + "40" : "transparent"
+                                        Text {
+                                            anchors.centerIn: parent; text: "Ciclos"
+                                            color: !bmsAnalysisContainer.useTime
+                                                ? (colors.accent || "#06b6d4") : (colors.textSecondary || "#94a3b8")
+                                            font.pixelSize: 11
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                            onClicked: bmsAnalysisContainer.useTime = false
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Group selector
+                            Row {
+                                spacing: 8
+                                visible: bmsAnalysisContainer.activeFamilyMeta().supportsGroup
+
+                                Repeater {
+                                    model: ["1-8", "9-16", "17-24"]
+                                    Rectangle {
+                                        required property string modelData
+                                        width: 56; height: 28; radius: 6
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        color: bmsAnalysisContainer.group === modelData
+                                            ? (colors.accent || "#06b6d4") + "40" : "transparent"
+                                        border.color: bmsAnalysisContainer.group === modelData
+                                            ? (colors.accent || "#06b6d4") : (colors.border || "#334155")
+                                        Text {
+                                            anchors.centerIn: parent; text: modelData; font.pixelSize: 11
+                                            color: bmsAnalysisContainer.group === modelData
+                                                ? (colors.accent || "#06b6d4") : (colors.textSecondary || "#94a3b8")
+                                        }
+                                        ToolTip.visible: grpHover.hovered
+                                        ToolTip.delay: 400
+                                        ToolTip.timeout: 8000
+                                        ToolTip.text: "Grupo de celdas " + modelData + "\n\nLa batería tiene 24 celdas divididas en 3 grupos de 8. Las gráficas con una línea por celda solo muestran el grupo seleccionado para no saturar la vista."
+                                        HoverHandler { id: grpHover }
+                                        MouseArea {
+                                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                            onClicked: bmsAnalysisContainer.group = modelData
+                                        }
+                                    }
+                                }
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            Text {
+                                visible: (bmsAnalysisContainer.familyIndex === 0 || bmsAnalysisContainer.familyIndex === 5) &&
+                                         bmsAnalysisContainer.sohBattery &&
+                                         bmsAnalysisContainer.sohBattery.series &&
+                                         bmsAnalysisContainer.sohBattery.series.length >= 2 &&
+                                         bmsAnalysisContainer.sohBattery.series[0].y &&
+                                         bmsAnalysisContainer.sohBattery.series[0].y.length > 0
+                                text: {
+                                    var bat = bmsAnalysisContainer.sohBattery
+                                    if (!bat || !bat.series || bat.series.length < 2) return ""
+                                    var s = bat.series
+                                    if (!s[0].y || s[0].y.length === 0) return ""
+                                    var i = s[0].y.length - 1
+                                    var r = s[0].y[i]
+                                    var c = s[1] && s[1].y && s[1].y.length > 0 ? s[1].y[Math.min(i, s[1].y.length-1)] : 0
+                                    return "SOH batería: R=" + Number(r).toFixed(2) + "%  C=" + Number(c).toFixed(2) + "%"
+                                }
+                                color: colors.textSecondary || "#94a3b8"
+                                font.pixelSize: 11
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+
+                            // No-data warning
+                            Text {
+                                visible: !bmsContainer.dbReady
+                                text: "⚠ Procesa el log primero (pestaña Dashboard)"
+                                color: "#f97316"; font.pixelSize: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                        }
+
+                        // ── Families bar ──
+                        Row {
+                            spacing: 4
+                            Repeater {
+                                model: bmsAnalysisContainer.familyMeta
+                                Rectangle {
+                                    required property var modelData
+                                    required property int index
+                                    width: Math.max(stLbl.implicitWidth + 20, 80); height: 28; radius: 6
+                                    color: bmsAnalysisContainer.familyIndex === index
+                                        ? (colors.accent || "#06b6d4") + "30" : "transparent"
+                                    border.color: bmsAnalysisContainer.familyIndex === index
+                                        ? (colors.accent || "#06b6d4") : (colors.border || "#334155")
+                                    Text {
+                                        id: stLbl; anchors.centerIn: parent; text: modelData.label
+                                        font.pixelSize: 12
+                                        color: bmsAnalysisContainer.familyIndex === index
+                                            ? (colors.accent || "#06b6d4") : (colors.textSecondary || "#94a3b8")
+                                        font.bold: bmsAnalysisContainer.familyIndex === index
+                                    }
+                                    ToolTip.visible: famHover.hovered && !!modelData.desc
+                                    ToolTip.delay: 400
+                                    ToolTip.timeout: 12000
+                                    ToolTip.text: modelData.desc || modelData.label
+                                    HoverHandler { id: famHover }
+                                    MouseArea {
+                                        anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                        onClicked: bmsAnalysisContainer.familyIndex = index
+                                    }
+                                }
+                            }
+                        }
+
+                        // ─────────────────────────────────────────────
+                        //  SUB-TAB 0: SOH R y SOH C por celda
+                        // ─────────────────────────────────────────────
+                        StackLayout {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            currentIndex: bmsAnalysisContainer.subTab
+
+                            // ── SUB 0: SOH R / SOH C por celda (scatter + trend) ──
+                            Flickable {
+                                clip: true; contentHeight: sohAnalCol.height
+                                boundsBehavior: Flickable.StopAtBounds
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; active: true }
+
+                                ColumnLayout {
+                                    id: sohAnalCol; width: parent.width; spacing: 10
+
+                                    Repeater {
+                                        model: [
+                                            { title: "SOH R (%) por celda — Celdas " + bmsAnalysisContainer.group,
+                                              key: "sohr", yUnit: "%" },
+                                            { title: "SOH C (%) por celda — Celdas " + bmsAnalysisContainer.group,
+                                              key: "sohc", yUnit: "%" }
+                                        ]
+
+                                        Rectangle {
+                                            required property var modelData
+                                            required property int index
+                                            Layout.fillWidth: true; height: 540; radius: 8
+                                            color: (colors.surface || "#282840") + "80"
+                                            border.color: colors.border || "#334155"
+
+                                            ColumnLayout {
+                                                anchors.fill: parent; anchors.margins: 10; spacing: 4
+
+                                                Text {
+                                                    text: modelData.title
+                                                    color: colors.accent || "#06b6d4"
+                                                    font.pixelSize: 13; font.bold: true
+                                                }
+
+                                                Text {
+                                                    visible: {
+                                                        var d = bmsAnalysisContainer.sohPerCell
+                                                        return !d || (d.series_sohr && d.series_sohr.length === 0)
+                                                    }
+                                                    text: "Sin datos — procesa el log primero"
+                                                    color: colors.textSecondary || "#94a3b8"
+                                                    font.pixelSize: 12
+                                                    Layout.alignment: Qt.AlignHCenter
+                                                }
+
+                                                Components.BmsPyqtgraphChart {
+                                                    id: sohCellChart
+                                                    Layout.fillWidth: true; Layout.fillHeight: true
+                                                    property int chartIdx: index
+                                                    visible: {
+                                                        var d = bmsAnalysisContainer.sohPerCell
+                                                        if (!d || d.error) return false
+                                                        var s = chartIdx === 0 ? d.series_sohr : d.series_sohc
+                                                        return s && s.length > 0
+                                                    }
+                                                    chartKey: "bms_f1_" + (index === 0 ? "sohr" : "sohc") + "_" + bmsAnalysisContainer.group
+                                                    title: modelData.title
+                                                    analysisPeriods: bmsContainer.selectedPeriods
+                                                    yLabel: "%"
+                                                    showTimeAxis: bmsAnalysisContainer.useTime
+                                                    colors: root.colors
+                                                    series: {
+                                                        var d = bmsAnalysisContainer.sohPerCell
+                                                        if (!d || d.error) return []
+                                                        var s = chartIdx === 0 ? d.series_sohr : d.series_sohc
+                                                        if (!s) return []
+                                                        var normalized = []
+                                                        for (var i = 0; i < s.length; i++) {
+                                                            var src = s[i]
+                                                            var yvals = src.y || []
+                                                            var xvals = bmsAnalysisContainer.xArray(src)
+                                                            normalized.push({
+                                                                name: src.name || ("Cell " + (i + 1)),
+                                                                x: xvals,
+                                                                y: yvals
+                                                            })
+                                                        }
+                                                        return normalized
+                                                    }
+                                                    Connections {
+                                                        target: bmsAnalysisContainer
+                                                        function onSohPerCellChanged() { sohCellChart.reload() }
+                                                        function onUseTimeChanged() { sohCellChart.reload() }
+                                                        function onGroupChanged() { sohCellChart.reload() }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // ── SUB 1: Impedancia por familia (R0, R, R+R0) ──
+                            Flickable {
+                                clip: true; contentHeight: impCol.height
+                                boundsBehavior: Flickable.StopAtBounds
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; active: true }
+
+                                ColumnLayout {
+                                    id: impCol; width: parent.width; spacing: 10
+
+                                    Repeater {
+                                        model: [
+                                            { title: "R0 filtrada (mΩ)", key: "series_r0" },
+                                            { title: "R filtrada (mΩ)", key: "series_r" },
+                                            { title: "R + R0 filtrada (mΩ)", key: "series_rr0" }
+                                        ]
+
+                                        Rectangle {
+                                            required property var modelData
+                                            Layout.fillWidth: true; height: 540; radius: 8
+                                            color: (colors.surface || "#282840") + "80"
+                                            border.color: colors.border || "#334155"
+
+                                            ColumnLayout {
+                                                anchors.fill: parent; anchors.margins: 10; spacing: 4
+
+                                                Text {
+                                                    text: modelData.title + " — Celdas " + bmsAnalysisContainer.group
+                                                    color: colors.accent || "#06b6d4"
+                                                    font.pixelSize: 13; font.bold: true
+                                                }
+
+                                                Text {
+                                                    visible: {
+                                                        var d = bmsAnalysisContainer.impedance
+                                                        if (!d) return true
+                                                        var s = d[modelData.key]
+                                                        return !s || s.length === 0
+                                                    }
+                                                    text: "Sin datos de impedancia"
+                                                    color: colors.textSecondary || "#94a3b8"; font.pixelSize: 12
+                                                    Layout.alignment: Qt.AlignHCenter
+                                                }
+
+                                                Components.BmsPyqtgraphChart {
+                                                    id: impInteractiveChart
+                                                    Layout.fillWidth: true
+                                                    Layout.fillHeight: true
+                                                    visible: {
+                                                        var d = bmsAnalysisContainer.impedance
+                                                        if (!d) return false
+                                                        var s = d[modelData.key]
+                                                        return s && s.length > 0
+                                                    }
+                                                    chartKey: "bms_f2_" + modelData.key + "_" + bmsAnalysisContainer.group
+                                                    title: modelData.title + " — Celdas " + bmsAnalysisContainer.group
+                                                    analysisPeriods: bmsContainer.selectedPeriods
+                                                    yLabel: "mOhm"
+                                                    showTimeAxis: bmsAnalysisContainer.useTime
+                                                    colors: root.colors
+                                                    series: {
+                                                        var d = bmsAnalysisContainer.impedance
+                                                        if (!d) return []
+                                                        var s = d[modelData.key]
+                                                        if (!s) return []
+                                                        var normalized = []
+                                                        for (var i = 0; i < s.length; i++) {
+                                                            var src = s[i]
+                                                            var yvals = src.y || []
+                                                            var xvals = bmsAnalysisContainer.xArray(src)
+                                                            normalized.push({
+                                                                name: src.name || ("Serie " + (i + 1)),
+                                                                x: xvals,
+                                                                y: yvals
+                                                            })
+                                                        }
+                                                        return normalized
+                                                    }
+                                                    Connections {
+                                                        target: bmsAnalysisContainer
+                                                        function onImpedanceChanged() { impInteractiveChart.reload() }
+                                                        function onUseTimeChanged() { impInteractiveChart.reload() }
+                                                        function onGroupChanged() { impInteractiveChart.reload() }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // ── SUB 2: EOC / EOD ──
+                            Flickable {
+                                clip: true; contentHeight: eocCol.height
+                                boundsBehavior: Flickable.StopAtBounds
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; active: true }
+
+                                ColumnLayout {
+                                    id: eocCol; width: parent.width; spacing: 10
+
+                                    Repeater {
+                                        model: [
+                                            { title: "EOC / EOD — Tensión celda (mV)", showV: true },
+                                            { title: "EOC / EOD — SOC (%)", showV: false }
+                                        ]
+
+                                        Rectangle {
+                                            required property var modelData
+                                            Layout.fillWidth: true; height: 540; radius: 8
+                                            color: (colors.surface || "#282840") + "80"
+                                            border.color: colors.border || "#334155"
+
+                                            ColumnLayout {
+                                                anchors.fill: parent; anchors.margins: 10; spacing: 4
+
+                                                Text {
+                                                    text: modelData.title + " — Celdas " + bmsAnalysisContainer.group
+                                                    color: colors.accent || "#06b6d4"
+                                                    font.pixelSize: 13; font.bold: true
+                                                }
+
+                                                Text {
+                                                    visible: !bmsAnalysisContainer.eocEod ||
+                                                             (bmsAnalysisContainer.eocEod.eoc &&
+                                                              bmsAnalysisContainer.eocEod.eoc.length === 0)
+                                                    text: "Sin eventos EOC/EOD detectados"
+                                                    color: colors.textSecondary || "#94a3b8"; font.pixelSize: 12
+                                                    Layout.alignment: Qt.AlignHCenter
+                                                }
+
+                                                Components.BmsPyqtgraphChart {
+                                                    id: eocCellChart
+                                                    Layout.fillWidth: true; Layout.fillHeight: true
+                                                    property bool showVolt: modelData.showV
+                                                    visible: {
+                                                        var d = bmsAnalysisContainer.eocEod
+                                                        if (!d) return false
+                                                        var s = showVolt ? (d.series_voltage || []) : (d.series_soc || [])
+                                                        return s.length > 0
+                                                    }
+                                                    chartKey: "bms_f3_" + (showVolt ? "volt" : "soc") + "_" + bmsAnalysisContainer.group
+                                                    title: modelData.title
+                                                    analysisPeriods: bmsContainer.selectedPeriods
+                                                    yLabel: showVolt ? "mV" : "%"
+                                                    showTimeAxis: bmsAnalysisContainer.useTime
+                                                    colors: root.colors
+                                                    series: {
+                                                        var d = bmsAnalysisContainer.eocEod
+                                                        if (!d) return []
+                                                        var s = showVolt ? (d.series_voltage || []) : (d.series_soc || [])
+                                                        var out = []
+                                                        for (var i = 0; i < s.length; i++) {
+                                                            var src = s[i]
+                                                            var yvals = src.y || []
+                                                            var xvals = bmsAnalysisContainer.xArray(src)
+                                                            out.push({
+                                                                name: src.name || (i === 0 ? "EOC" : "EOD"),
+                                                                x: xvals,
+                                                                y: yvals
+                                                            })
+                                                        }
+                                                        return out
+                                                    }
+                                                    Connections {
+                                                        target: bmsAnalysisContainer
+                                                        function onEocEodChanged() { eocCellChart.reload() }
+                                                        function onUseTimeChanged() { eocCellChart.reload() }
+                                                        function onGroupChanged() { eocCellChart.reload() }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // ── SUB 3: SOC / Q ──
+                            Flickable {
+                                clip: true; contentHeight: socQCol.height
+                                boundsBehavior: Flickable.StopAtBounds
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; active: true }
+
+                                ColumnLayout {
+                                    id: socQCol; width: parent.width; spacing: 10
+
+                                    // SOC inicial / final
+                                    Rectangle {
+                                        Layout.fillWidth: true; height: 540; radius: 8
+                                        color: (colors.surface || "#282840") + "80"
+                                        border.color: colors.border || "#334155"
+
+                                        ColumnLayout {
+                                            anchors.fill: parent; anchors.margins: 10; spacing: 4
+
+                                            Text {
+                                                text: "SOC Inicial / Final (%) — Celdas " + bmsAnalysisContainer.group
+                                                color: colors.accent || "#06b6d4"
+                                                font.pixelSize: 13; font.bold: true
+                                            }
+
+                                            Components.BmsPyqtgraphChart {
+                                                id: socAnaChart
+                                                Layout.fillWidth: true; Layout.fillHeight: true
+                                                visible: {
+                                                    var d = bmsAnalysisContainer.socData
+                                                    return d && d.series_init && d.series_init.length > 0
+                                                }
+                                                chartKey: "bms_f4_soc_" + bmsAnalysisContainer.group
+                                                title: "SOC Inicial / Final"
+                                                analysisPeriods: bmsContainer.selectedPeriods
+                                                yLabel: "%"
+                                                showTimeAxis: bmsAnalysisContainer.useTime
+                                                colors: root.colors
+                                                series: {
+                                                    var d = bmsAnalysisContainer.socData
+                                                    if (!d || !d.series_init) return []
+                                                    var out = []
+                                                    var init = d.series_init || []
+                                                    var fin = d.series_final || []
+                                                    for (var i = 0; i < init.length; i++) {
+                                                        var src = init[i]
+                                                        var yvals = src.y || []
+                                                        var xvals = bmsAnalysisContainer.xArray(src)
+                                                        out.push({ name: (src.name || ("C" + (i+1))) + " ini", x: xvals, y: yvals })
+                                                    }
+                                                    for (i = 0; i < fin.length; i++) {
+                                                        src = fin[i]
+                                                        yvals = src.y || []
+                                                        xvals = bmsAnalysisContainer.xArray(src)
+                                                        out.push({ name: (src.name || ("C" + (i+1))) + " fin", x: xvals, y: yvals })
+                                                    }
+                                                    return out
+                                                }
+                                                Connections {
+                                                    target: bmsAnalysisContainer
+                                                    function onSocDataChanged() { socAnaChart.reload() }
+                                                    function onUseTimeChanged() { socAnaChart.reload() }
+                                                    function onGroupChanged() { socAnaChart.reload() }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Q filtrada por celda
+                                    Rectangle {
+                                        Layout.fillWidth: true; height: 520; radius: 8
+                                        color: (colors.surface || "#282840") + "80"
+                                        border.color: colors.border || "#334155"
+
+                                        ColumnLayout {
+                                            anchors.fill: parent; anchors.margins: 10; spacing: 4
+
+                                            Text {
+                                                text: "Q filtrada (C) por celda — Celdas " + bmsAnalysisContainer.group
+                                                color: colors.accent || "#06b6d4"
+                                                font.pixelSize: 13; font.bold: true
+                                            }
+
+                                            Components.BmsPyqtgraphChart {
+                                                id: qAnaChart
+                                                Layout.fillWidth: true; Layout.fillHeight: true
+                                                visible: {
+                                                    var d = bmsAnalysisContainer.qData
+                                                    return d && d.series_q && d.series_q.length > 0
+                                                }
+                                                chartKey: "bms_f4_q_" + bmsAnalysisContainer.group
+                                                title: "Q filtrada (C) por celda"
+                                                analysisPeriods: bmsContainer.selectedPeriods
+                                                yLabel: "C"
+                                                showTimeAxis: bmsAnalysisContainer.useTime
+                                                colors: root.colors
+                                                series: {
+                                                    var d = bmsAnalysisContainer.qData
+                                                    if (!d || !d.series_q) return []
+                                                    var out = []
+                                                    for (var i = 0; i < d.series_q.length; i++) {
+                                                        var src = d.series_q[i]
+                                                        var yvals = src.y || []
+                                                        var xvals = bmsAnalysisContainer.xArray(src)
+                                                        out.push({
+                                                            name: src.name || ("Cell " + (i + 1)),
+                                                            x: xvals,
+                                                            y: yvals
+                                                        })
+                                                    }
+                                                    return out
+                                                }
+                                                Connections {
+                                                    target: bmsAnalysisContainer
+                                                    function onQDataChanged() { qAnaChart.reload() }
+                                                    function onUseTimeChanged() { qAnaChart.reload() }
+                                                    function onGroupChanged() { qAnaChart.reload() }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // ── SUB 4: Balanceo ──
+                            Flickable {
+                                clip: true; contentHeight: balCol.height
+                                boundsBehavior: Flickable.StopAtBounds
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; active: true }
+
+                                ColumnLayout {
+                                    id: balCol; width: parent.width; spacing: 10
+
+                                    // C2C bar
+                                    Rectangle {
+                                        Layout.fillWidth: true; height: 520; radius: 8
+                                        color: (colors.surface || "#282840") + "80"
+                                        border.color: colors.border || "#334155"
+
+                                        ColumnLayout {
+                                            anchors.fill: parent; anchors.margins: 10; spacing: 4
+
+                                            Text {
+                                                text: "C2C — Inyectado e Inyectable por Celda"
+                                                color: colors.accent || "#06b6d4"
+                                                font.pixelSize: 13; font.bold: true
+                                            }
+
+                                            Components.BmsPyqtgraphChart {
+                                                id: c2cBarChart
+                                                Layout.fillWidth: true; Layout.fillHeight: true
+                                                visible: {
+                                                    var d = bmsAnalysisContainer.balHist
+                                                    return d && !d.error
+                                                }
+                                                chartKey: "bms_f5_c2c_" + bmsAnalysisContainer.group
+                                                title: "C2C — Inyectado / Sinked por celda"
+                                                yLabel: "Eventos"
+                                                showTimeAxis: false
+                                                graphType: "bar"
+                                                colors: root.colors
+                                                series: {
+                                                    var d = bmsAnalysisContainer.balHist
+                                                    if (!d || d.error) return []
+                                                    var xs = []
+                                                    for (var i = 0; i < 24; i++) xs.push(i + 1)
+                                                    var inj = [], sink = []
+                                                    for (i = 0; i < 24; i++) {
+                                                        inj.push((d.c2c_inj && d.c2c_inj[i]) || 0)
+                                                        sink.push((d.c2c_sink && d.c2c_sink[i]) || 0)
+                                                    }
+                                                    return [
+                                                        { name: "Inyectado", x: xs, y: inj },
+                                                        { name: "Sinked",    x: xs, y: sink }
+                                                    ]
+                                                }
+                                                Connections {
+                                                    target: bmsAnalysisContainer
+                                                    function onBalHistChanged() { c2cBarChart.reload() }
+                                                    function onGroupChanged()   { c2cBarChart.reload() }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // P2C bar
+                                    Rectangle {
+                                        Layout.fillWidth: true; height: 520; radius: 8
+                                        color: (colors.surface || "#282840") + "80"
+                                        border.color: colors.border || "#334155"
+
+                                        ColumnLayout {
+                                            anchors.fill: parent; anchors.margins: 10; spacing: 4
+
+                                            Text {
+                                                text: "P2C — Inyectado por Celda"
+                                                color: colors.accent || "#06b6d4"
+                                                font.pixelSize: 13; font.bold: true
+                                            }
+
+                                            Components.BmsPyqtgraphChart {
+                                                id: p2cBarChart
+                                                Layout.fillWidth: true; Layout.fillHeight: true
+                                                visible: {
+                                                    var d = bmsAnalysisContainer.balHist
+                                                    return d && !d.error
+                                                }
+                                                chartKey: "bms_f5_p2c_" + bmsAnalysisContainer.group
+                                                title: "P2C — Inyectado por celda"
+                                                yLabel: "Eventos"
+                                                showTimeAxis: false
+                                                graphType: "bar"
+                                                colors: root.colors
+                                                series: {
+                                                    var d = bmsAnalysisContainer.balHist
+                                                    if (!d || d.error) return []
+                                                    var xs = []
+                                                    for (var i = 0; i < 24; i++) xs.push(i + 1)
+                                                    var inj = []
+                                                    for (i = 0; i < 24; i++)
+                                                        inj.push((d.p2c_inj && d.p2c_inj[i]) || 0)
+                                                    return [ { name: "P2C Inyectado", x: xs, y: inj } ]
+                                                }
+                                                Connections {
+                                                    target: bmsAnalysisContainer
+                                                    function onBalHistChanged() { p2cBarChart.reload() }
+                                                    function onGroupChanged()   { p2cBarChart.reload() }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // C2C + P2C totals summary row
+                                    Row {
+                                        spacing: 20
+                                        Text {
+                                            text: {
+                                                var g = bmsAnalysisContainer.balanceTotalsForGroup()
+                                                var t = bmsAnalysisContainer.balanceTotalsGlobal()
+                                                return "C2C Inj " + bmsAnalysisContainer.group + ": " + g.c2cInj
+                                                    + "  |  Total: " + t.c2cInj
+                                            }
+                                            color: "#3b82f6"; font.pixelSize: 13; font.bold: true
+                                        }
+                                        Text {
+                                            text: {
+                                                var g = bmsAnalysisContainer.balanceTotalsForGroup()
+                                                var t = bmsAnalysisContainer.balanceTotalsGlobal()
+                                                return "C2C Sink " + bmsAnalysisContainer.group + ": " + g.c2cSink
+                                                    + "  |  Total: " + t.c2cSink
+                                            }
+                                            color: "#ef4444"; font.pixelSize: 13; font.bold: true
+                                        }
+                                        Text {
+                                            text: {
+                                                var g = bmsAnalysisContainer.balanceTotalsForGroup()
+                                                var t = bmsAnalysisContainer.balanceTotalsGlobal()
+                                                return "P2C Inj " + bmsAnalysisContainer.group + ": " + g.p2cInj
+                                                    + "  |  Total: " + t.p2cInj
+                                            }
+                                            color: "#22c55e"; font.pixelSize: 13; font.bold: true
+                                        }
+                                    }
+                                }
+                            }
+
+                            // ── SUB 5: SOH Batería (dual-línea SOH_R + SOH_C) ──
+                            Flickable {
+                                clip: true; contentHeight: sohBatCol.height
+                                boundsBehavior: Flickable.StopAtBounds
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; active: true }
+
+                                ColumnLayout {
+                                    id: sohBatCol; width: parent.width; spacing: 10
+
+                                    Rectangle {
+                                        Layout.fillWidth: true; height: 560; radius: 8
+                                        color: (colors.surface || "#282840") + "80"
+                                        border.color: colors.border || "#334155"
+
+                                        ColumnLayout {
+                                            anchors.fill: parent; anchors.margins: 10; spacing: 4
+
+                                            Text {
+                                                text: "SOH Batería — SOH_R (%) y SOH_C (%)"
+                                                color: colors.accent || "#06b6d4"
+                                                font.pixelSize: 13; font.bold: true
+                                            }
+
+                                            Text {
+                                                visible: {
+                                                    var d = bmsAnalysisContainer.sohBattery
+                                                    return !d || !d.series || d.series.length < 2 ||
+                                                           !d.series[0].y || d.series[0].y.length === 0
+                                                }
+                                                text: "Sin datos SOH batería — procesa el log primero"
+                                                color: colors.textSecondary || "#94a3b8"; font.pixelSize: 12
+                                                Layout.alignment: Qt.AlignHCenter
+                                            }
+
+                                            Components.BmsPyqtgraphChart {
+                                                id: sohBatChart
+                                                Layout.fillWidth: true; Layout.fillHeight: true
+                                                visible: {
+                                                    var d = bmsAnalysisContainer.sohBattery
+                                                    return d && d.series && d.series.length >= 2 &&
+                                                           d.series[0].y && d.series[0].y.length > 0
+                                                }
+                                                chartKey: "bms_f6_sohbat"
+                                                title: "SOH batería"
+                                                yLabel: "%"
+                                                showTimeAxis: bmsAnalysisContainer.useTime
+                                                colors: root.colors
+                                                series: {
+                                                    var d = bmsAnalysisContainer.sohBattery
+                                                    if (!d || !d.series || d.series.length < 2) return []
+                                                    var out = []
+                                                    for (var i = 0; i < d.series.length; i++) {
+                                                        var src = d.series[i]
+                                                        var yvals = src.y || []
+                                                        var xvals = bmsAnalysisContainer.xArray(src)
+                                                        out.push({
+                                                            name: src.name || ("Serie " + (i + 1)),
+                                                            x: xvals,
+                                                            y: yvals
+                                                        })
+                                                    }
+                                                    return out
+                                                }
+                                                Connections {
+                                                    target: bmsAnalysisContainer
+                                                    function onSohBatteryChanged() { sohBatChart.reload() }
+                                                    function onUseTimeChanged() { sohBatChart.reload() }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // ── SUB 6: Q SRAM + Recalibración ──
+                            Flickable {
+                                clip: true; contentHeight: qRecalCol.height
+                                boundsBehavior: Flickable.StopAtBounds
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; active: true }
+
+                                ColumnLayout {
+                                    id: qRecalCol; width: parent.width; spacing: 10
+
+                                    // Q SRAM por celda
+                                    Rectangle {
+                                        Layout.fillWidth: true; height: 540; radius: 8
+                                        color: (colors.surface || "#282840") + "80"
+                                        border.color: colors.border || "#334155"
+
+                                        ColumnLayout {
+                                            anchors.fill: parent; anchors.margins: 10; spacing: 4
+
+                                            Text {
+                                                text: "Q SRAM (C) por celda — Celdas " + bmsAnalysisContainer.group
+                                                color: colors.accent || "#06b6d4"
+                                                font.pixelSize: 13; font.bold: true
+                                            }
+
+                                            Components.BmsPyqtgraphChart {
+                                                id: qRecalChart
+                                                Layout.fillWidth: true; Layout.fillHeight: true
+                                                visible: {
+                                                    var d = bmsAnalysisContainer.qData
+                                                    return d && d.series_q && d.series_q.length > 0
+                                                }
+                                                chartKey: "bms_f7_q_" + bmsAnalysisContainer.group
+                                                title: "Q SRAM (C) por celda"
+                                                analysisPeriods: bmsContainer.selectedPeriods
+                                                yLabel: "C"
+                                                showTimeAxis: bmsAnalysisContainer.useTime
+                                                colors: root.colors
+                                                markerColor: "#f59e0b"
+                                                series: {
+                                                    var d = bmsAnalysisContainer.qData
+                                                    if (!d || !d.series_q) return []
+                                                    var out = []
+                                                    for (var i = 0; i < d.series_q.length; i++) {
+                                                        var src = d.series_q[i]
+                                                        var yvals = src.y || []
+                                                        var xvals = bmsAnalysisContainer.xArray(src)
+                                                        out.push({
+                                                            name: src.name || ("Cell " + (i + 1)),
+                                                            x: xvals,
+                                                            y: yvals
+                                                        })
+                                                    }
+                                                    return out
+                                                }
+                                                markers: {
+                                                    var rec = bmsAnalysisContainer.recalData
+                                                    var d = bmsAnalysisContainer.qData
+                                                    if (!rec || !rec.series || rec.series.length === 0) return []
+                                                    if (!d || !d.series_q || d.series_q.length === 0) return []
+                                                    // Map recal indices to the Q sample axis by nearest-timestamp bucket.
+                                                    var qSeries = d.series_q[0]
+                                                    var qLen = (qSeries && qSeries.y) ? qSeries.y.length : 0
+                                                    if (qLen === 0) return []
+                                                    var total = 0
+                                                    for (var i = 0; i < rec.series.length; i++)
+                                                        total += (rec.series[i].y ? rec.series[i].y.length : 0)
+                                                    if (total === 0) return []
+                                                    var out = []
+                                                    var step = qLen / Math.max(1, total)
+                                                    var idx = 0
+                                                    for (i = 0; i < rec.series.length; i++) {
+                                                        var rs = rec.series[i]
+                                                        if (!rs.y) continue
+                                                        for (var k = 0; k < rs.y.length; k++) {
+                                                            out.push(Math.min(qLen - 1, Math.round(idx * step)))
+                                                            idx++
+                                                        }
+                                                    }
+                                                    return out
+                                                }
+                                                Connections {
+                                                    target: bmsAnalysisContainer
+                                                    function onQDataChanged()    { qRecalChart.reload() }
+                                                    function onRecalDataChanged() { qRecalChart.reload() }
+                                                    function onUseTimeChanged()  { qRecalChart.reload() }
+                                                    function onGroupChanged()    { qRecalChart.reload() }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Recalibración: v_cell vs vt_estim scatter
+                                    Rectangle {
+                                        Layout.fillWidth: true; height: 520; radius: 8
+                                        color: (colors.surface || "#282840") + "80"
+                                        border.color: colors.border || "#334155"
+
+                                        ColumnLayout {
+                                            anchors.fill: parent; anchors.margins: 10; spacing: 4
+
+                                            Text {
+                                                text: "Recalibración — V celda vs Vt estimada (mV)"
+                                                color: colors.accent || "#06b6d4"
+                                                font.pixelSize: 13; font.bold: true
+                                            }
+
+                                            Text {
+                                                visible: {
+                                                    var r = bmsAnalysisContainer.recalData
+                                                    return !r || !r.series || r.series.length === 0
+                                                }
+                                                text: "Sin eventos de recalibración en el rango seleccionado"
+                                                color: colors.textSecondary || "#94a3b8"; font.pixelSize: 12
+                                                Layout.alignment: Qt.AlignHCenter
+                                            }
+
+                                            Components.BmsPyqtgraphChart {
+                                                id: recalChart
+                                                Layout.fillWidth: true; Layout.fillHeight: true
+                                                visible: {
+                                                    var r = bmsAnalysisContainer.recalData
+                                                    return r && r.series && r.series.length > 0
+                                                }
+                                                chartKey: "bms_f7_recal_" + bmsAnalysisContainer.group
+                                                title: "Recalibración — V celda vs Vt estimada"
+                                                analysisPeriods: bmsContainer.selectedPeriods
+                                                yLabel: "mV"
+                                                showTimeAxis: bmsAnalysisContainer.useTime
+                                                colors: root.colors
+                                                series: {
+                                                    var rec = bmsAnalysisContainer.recalData
+                                                    if (!rec || !rec.series) return []
+                                                    var out = []
+                                                    for (var i = 0; i < rec.series.length; i++) {
+                                                        var src = rec.series[i]
+                                                        var yvals = src.y || []
+                                                        var xvals = bmsAnalysisContainer.xArray(src)
+                                                        out.push({
+                                                            name: src.name || ("Cell " + (i + 1)),
+                                                            x: xvals,
+                                                            y: yvals
+                                                        })
+                                                    }
+                                                    return out
+                                                }
+                                                Connections {
+                                                    target: bmsAnalysisContainer
+                                                    function onRecalDataChanged() { recalChart.reload() }
+                                                    function onUseTimeChanged()   { recalChart.reload() }
+                                                    function onGroupChanged()     { recalChart.reload() }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // ── Export row ──
+                        Row {
+                            spacing: 8
+                            visible: bmsContainer.dbReady
+
+                            Text {
+                                text: "Exportar:"
+                                color: colors.text || "#e2e8f0"; font.pixelSize: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                            Rectangle {
+                                width: famExpTxt.implicitWidth + 16; height: 24; radius: 5
+                                color: famExpMA.containsMouse ? (colors.hover || "#334155") : (colors.surface || "#282840")
+                                border.color: colors.border || "#334155"
+                                Text {
+                                    id: famExpTxt; anchors.centerIn: parent
+                                    text: "Exportar familia"
+                                    color: colors.text || "#e2e8f0"; font.pixelSize: 10
+                                }
+                                MouseArea {
+                                    id: famExpMA; anchors.fill: parent; hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        var meta = graphManager.getGraphMeta(panel.graphId)
+                                        var logDir = meta.log_file.replace(/[^/\\]*$/, "")
+                                        var tables = bmsAnalysisContainer.familyTables()
+                                        bmsExportTablesFolderDialog.pendingTables = tables
+                                        bmsExportTablesFolderDialog.familyLabel = bmsAnalysisContainer.activeFamilyMeta().label
+                                        bmsExportTablesFolderDialog.statusCallback = function(m) { anExpStatus.text = m }
+                                        bmsExportTablesFolderDialog.currentFolder = "file:///" + logDir
+                                        bmsExportTablesFolderDialog.open()
+                                    }
+                                }
+                            }
+                            Repeater {
+                                model: ["cell_params", "soh", "balance_c2c", "balance_p2c", "recalibration", "q_sram"]
+                                Rectangle {
+                                    required property string modelData
+                                    width: anExpTxt.implicitWidth + 14; height: 24; radius: 5
+                                    color: anExpMA.containsMouse ? (colors.hover || "#334155") : (colors.surface || "#282840")
+                                    border.color: colors.border || "#334155"
+                                    Text {
+                                        id: anExpTxt; anchors.centerIn: parent; text: modelData
+                                        color: colors.text || "#e2e8f0"; font.pixelSize: 10
+                                    }
+                                    MouseArea {
+                                        id: anExpMA; anchors.fill: parent; hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            var meta = graphManager.getGraphMeta(panel.graphId)
+                                            var logDir = meta.log_file.replace(/[^/\\]*$/, "")
+                                            bmsSaveTableCsvDialog.pendingTable = modelData
+                                            bmsSaveTableCsvDialog.statusCallback = function(m) { anExpStatus.text = m }
+                                            bmsSaveTableCsvDialog.currentFolder = "file:///" + logDir
+                                            bmsSaveTableCsvDialog.selectedFile = "file:///" + logDir + bmsManager.fileStemFor(modelData) + ".csv"
+                                            bmsSaveTableCsvDialog.open()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            id: anExpStatus; text: ""; color: colors.textSecondary || "#94a3b8"
+                            font.pixelSize: 11; visible: text !== ""
                         }
                     }
                 }
@@ -5764,8 +8111,6 @@ ApplicationWindow {
                             property var segTrendData: []      // [{start_x, end_x, slope, start_y, end_y, series_name}]
                             property int segTrendCount: 4
                             property var referenceData: null    // {x:[], y:[], name} loaded from CSV
-                            property bool showCorrelation: false
-                            property var correlationData: null  // {matrix, names, scatter}
                             property bool showThresholdTable: false
                             property var thresholdTableData: null // {crossings, summary}
                             property bool showEnhancedCycles: false
@@ -5791,15 +8136,6 @@ ApplicationWindow {
                                 var d = JSON.parse(raw)
                                 segTrendData = d.segments || []
                                 chartCanvas.requestPaint()
-                            }
-
-                            function _loadCorrelation() {
-                                if (!graphManager || panel.graphId === "" || selectedCols.length < 2) {
-                                    correlationData = null; return
-                                }
-                                var raw = graphManager.correlate1553Series(
-                                    panel.graphId, JSON.stringify(selectedCols))
-                                correlationData = JSON.parse(raw)
                             }
 
                             function _loadThresholdTable() {
@@ -5839,6 +8175,96 @@ ApplicationWindow {
                             property real dxMax: 1
                             property real dyMin: 0
                             property real dyMax: 1
+
+                            // ── BMS chart mode ──
+                            property string bmsMode: ""
+                            property int bmsGroup: -1
+                            property var _savedChart: null
+                            property string bmsTitle: ""
+                            property var bmsTrendLines: []
+                            property var bmsStatusLabels: null
+                            property var bmsSummary: null
+                            property string bmsChartStyle: ""  // "", "scatter", "line", "step"
+                            // Log family for BMS: "com15", "1553-raw", "1553-text", ""
+                            property string bmsLogType: ""
+
+                            function enterBmsMode(chartType, grp) {
+                                if (!graphManager || panel.graphId === "") return
+                                // Refresh log type every call (cheap, avoids stale cache on graph change)
+                                bmsLogType = graphManager.getBmsLogType(panel.graphId) || ""
+                                if (bmsMode === chartType && bmsGroup === grp) {
+                                    exitBmsMode(); return
+                                }
+                                // Save original state (only once)
+                                if (!_savedChart) {
+                                    var legendItems = []
+                                    for (var i = 0; i < chartLegendModel.count; i++) {
+                                        var it = chartLegendModel.get(i)
+                                        legendItems.push({sName: it.sName, sColor: it.sColor, sUnit: it.sUnit})
+                                    }
+                                    _savedChart = {
+                                        chartX: chartX, chartSeries: chartSeries, chartT0: chartT0,
+                                        dxMin: dxMin, dxMax: dxMax, dyMin: dyMin, dyMax: dyMax,
+                                        vxMin: vxMin, vxMax: vxMax, vyMin: vyMin, vyMax: vyMax,
+                                        chartReady: chartReady, legendItems: legendItems
+                                    }
+                                }
+                                var raw = graphManager.getBmsChartData(panel.graphId, chartType, grp)
+                                if (raw === "{}") return
+                                var d = JSON.parse(raw)
+                                if (d.error) {
+                                    console.log("BMS chart unavailable: " + d.error)
+                                    if (toastManager) toastManager.show(d.error)
+                                    return
+                                }
+                                chartX = d.x
+                                chartSeries = d.series
+                                chartT0 = d.t0 || 0
+                                dxMin = d.xmin; dxMax = d.xmax
+                                dyMin = d.ymin; dyMax = d.ymax
+                                vxMin = d.xmin; vxMax = d.xmax
+                                vyMin = d.ymin; vyMax = d.ymax
+                                chartReady = true
+                                bmsMode = chartType
+                                bmsGroup = grp
+                                bmsTitle = d.bmsTitle || ""
+                                bmsTrendLines = d.bmsTrendLines || []
+                                bmsStatusLabels = d.bmsStatusLabels || null
+                                bmsSummary = d.bmsSummary || null
+                                chartLegendModel.clear()
+                                for (var j = 0; j < d.series.length; j++) {
+                                    chartLegendModel.append({
+                                        sName: d.series[j].name,
+                                        sColor: d.series[j].color,
+                                        sUnit: d.series[j].unit || ""
+                                    })
+                                }
+                                chartCanvas.requestPaint()
+                            }
+
+                            function exitBmsMode() {
+                                if (!_savedChart) return
+                                chartX = _savedChart.chartX
+                                chartSeries = _savedChart.chartSeries
+                                chartT0 = _savedChart.chartT0
+                                dxMin = _savedChart.dxMin; dxMax = _savedChart.dxMax
+                                dyMin = _savedChart.dyMin; dyMax = _savedChart.dyMax
+                                vxMin = _savedChart.vxMin; vxMax = _savedChart.vxMax
+                                vyMin = _savedChart.vyMin; vyMax = _savedChart.vyMax
+                                chartReady = _savedChart.chartReady
+                                chartLegendModel.clear()
+                                var li = _savedChart.legendItems || []
+                                for (var k = 0; k < li.length; k++) {
+                                    chartLegendModel.append(li[k])
+                                }
+                                _savedChart = null
+                                bmsMode = ""; bmsGroup = -1
+                                bmsTitle = ""; bmsTrendLines = []
+                                bmsStatusLabels = null; bmsSummary = null
+                                bmsChartStyle = ""
+                                chartCanvas.requestPaint()
+                            }
+
                             ListModel { id: chartColModel }
 
                             function loadColumns() {
@@ -6477,33 +8903,142 @@ ApplicationWindow {
                                             for (var si = 0; si < series.length; si++) {
                                                 var s = series[si]
                                                 var yArr = s.y
-                                                var isStep = (s.chartType === "step")
-                                                ctx.strokeStyle = s.color
-                                                ctx.lineWidth = series.length > 8 ? 1.0 : 1.5
-                                                ctx.beginPath()
-                                                var started = false
-                                                var prevSx = 0, prevSy = 0
-                                                for (var j = 0; j < n && j < yArr.length; j++) {
-                                                    var xv = xArr[j], yv = yArr[j]
-                                                    // NaN check: break the line at segment boundaries
-                                                    if (xv !== xv || yv !== yv) {
-                                                        if (started) { ctx.stroke(); ctx.beginPath(); started = false }
-                                                        continue
+                                                var effectiveType = chartsView.bmsChartStyle !== "" && chartsView.bmsMode !== "" ? chartsView.bmsChartStyle : (s.chartType || "line")
+                                                var isStep = (effectiveType === "step")
+                                                var isScatter = (effectiveType === "scatter")
+                                                var isBar = (effectiveType === "bar")
+                                                if (isBar) {
+                                                    // ── Bar chart (histogram) ──
+                                                    ctx.fillStyle = s.color
+                                                    var nSeries = series.length
+                                                    var slotW = pw / Math.max(1, n)
+                                                    var barW = Math.max(2, slotW / Math.max(1, nSeries) * 0.8)
+                                                    var y0 = mt + ph - ((0 - vyMin) / yRange) * ph
+                                                    for (var j = 0; j < n && j < yArr.length; j++) {
+                                                        var xv = xArr[j], yv = yArr[j]
+                                                        if (xv !== xv || yv !== yv) continue
+                                                        if (xv < vxMin || xv > vxMax) continue
+                                                        var sx = ml + ((xv - vxMin) / xRange) * pw
+                                                        var sy = mt + ph - ((yv - vyMin) / yRange) * ph
+                                                        var offsetX = (si - (nSeries - 1) / 2) * barW
+                                                        ctx.fillRect(sx - barW / 2 + offsetX, Math.min(sy, y0),
+                                                                     barW, Math.abs(y0 - sy))
                                                     }
-                                                    if (xv < vxMin || xv > vxMax) continue
-                                                    var sx = ml + ((xv - vxMin) / xRange) * pw
-                                                    var sy = mt + ph - ((yv - vyMin) / yRange) * ph
-                                                    if (!started) {
-                                                        ctx.moveTo(sx, sy); started = true
-                                                    } else if (isStep) {
-                                                        ctx.lineTo(sx, prevSy)
-                                                        ctx.lineTo(sx, sy)
-                                                    } else {
-                                                        ctx.lineTo(sx, sy)
+                                                } else if (isScatter) {
+                                                    // ── Scatter dots ──
+                                                    ctx.fillStyle = s.color
+                                                    var dotR = series.length > 8 ? 2.5 : 3.5
+                                                    for (var j = 0; j < n && j < yArr.length; j++) {
+                                                        var xv = xArr[j], yv = yArr[j]
+                                                        if (xv !== xv || yv !== yv) continue
+                                                        if (xv < vxMin || xv > vxMax) continue
+                                                        var sx = ml + ((xv - vxMin) / xRange) * pw
+                                                        var sy = mt + ph - ((yv - vyMin) / yRange) * ph
+                                                        if (sy >= mt && sy <= mt + ph) {
+                                                            ctx.beginPath()
+                                                            ctx.arc(sx, sy, dotR, 0, 2 * Math.PI)
+                                                            ctx.fill()
+                                                        }
                                                     }
-                                                    prevSx = sx; prevSy = sy
+                                                } else {
+                                                    // ── Line / Step ──
+                                                    ctx.strokeStyle = s.color
+                                                    ctx.lineWidth = series.length > 8 ? 1.0 : 1.5
+                                                    ctx.beginPath()
+                                                    var started = false
+                                                    var prevSx = 0, prevSy = 0
+                                                    for (var j = 0; j < n && j < yArr.length; j++) {
+                                                        var xv = xArr[j], yv = yArr[j]
+                                                        // NaN check: break the line at segment boundaries
+                                                        if (xv !== xv || yv !== yv) {
+                                                            if (started) { ctx.stroke(); ctx.beginPath(); started = false }
+                                                            continue
+                                                        }
+                                                        if (xv < vxMin || xv > vxMax) continue
+                                                        var sx = ml + ((xv - vxMin) / xRange) * pw
+                                                        var sy = mt + ph - ((yv - vyMin) / yRange) * ph
+                                                        if (!started) {
+                                                            ctx.moveTo(sx, sy); started = true
+                                                        } else if (isStep) {
+                                                            ctx.lineTo(sx, prevSy)
+                                                            ctx.lineTo(sx, sy)
+                                                        } else {
+                                                            ctx.lineTo(sx, sy)
+                                                        }
+                                                        prevSx = sx; prevSy = sy
+                                                    }
+                                                    ctx.stroke()
                                                 }
-                                                ctx.stroke()
+                                            }
+
+                                            // ── BMS trend lines ──
+                                            if (chartsView.bmsMode !== "" && chartsView.bmsTrendLines.length > 0) {
+                                                for (var bti = 0; bti < chartsView.bmsTrendLines.length; bti++) {
+                                                    var btl = chartsView.bmsTrendLines[bti]
+                                                    ctx.strokeStyle = btl.color || "#ef4444"
+                                                    ctx.lineWidth = 2
+                                                    ctx.setLineDash([6, 3])
+                                                    ctx.beginPath()
+                                                    ctx.moveTo(ml + ((btl.x0 - vxMin) / xRange) * pw,
+                                                               mt + ph - ((btl.y0 - vyMin) / yRange) * ph)
+                                                    ctx.lineTo(ml + ((btl.x1 - vxMin) / xRange) * pw,
+                                                               mt + ph - ((btl.y1 - vyMin) / yRange) * ph)
+                                                    ctx.stroke()
+                                                    ctx.setLineDash([])
+                                                    if (btl.label) {
+                                                        ctx.fillStyle = btl.color || "#ef4444"
+                                                        ctx.font = "bold 10px Consolas"
+                                                        ctx.textAlign = "left"
+                                                        ctx.fillText(btl.label,
+                                                            ml + ((btl.x1 - vxMin) / xRange) * pw + 4,
+                                                            mt + ph - ((btl.y1 - vyMin) / yRange) * ph - 4)
+                                                    }
+                                                }
+                                            }
+
+                                            // ── BMS status labels & summary (balance timeline) ──
+                                            if (chartsView.bmsMode !== "" && chartsView.bmsStatusLabels) {
+                                                var stLbl = chartsView.bmsStatusLabels
+                                                var stColors = {"0": "#64748b", "1": "#3b82f6", "2": "#f59e0b", "3": "#ef4444"}
+                                                // Colored background bands for step series
+                                                if (series.length > 0) {
+                                                    var sd = series[0]
+                                                    for (var bi = 0; bi < n - 1 && bi < sd.y.length - 1; bi++) {
+                                                        var bx0 = ml + ((xArr[bi] - vxMin) / xRange) * pw
+                                                        var bx1 = ml + ((xArr[bi + 1] - vxMin) / xRange) * pw
+                                                        if (bx1 < ml || bx0 > ml + pw) continue
+                                                        var bState = String(Math.round(sd.y[bi]))
+                                                        ctx.fillStyle = (stColors[bState] || "#64748b") + "30"
+                                                        ctx.fillRect(bx0, mt, bx1 - bx0, ph)
+                                                    }
+                                                }
+                                                // Legend
+                                                var sly = mt + 8
+                                                ctx.font = "10px Consolas"; ctx.textAlign = "left"
+                                                for (var sk in stColors) {
+                                                    ctx.fillStyle = stColors[sk]
+                                                    ctx.fillRect(ml + 10, sly, 12, 12)
+                                                    ctx.fillStyle = "#e2e8f0"
+                                                    ctx.fillText(stLbl[sk] || sk, ml + 26, sly + 10)
+                                                    sly += 18
+                                                }
+                                                // Summary
+                                                var bSumm = chartsView.bmsSummary
+                                                if (bSumm) {
+                                                    ctx.fillStyle = "#e2e8f0"; ctx.font = "11px Consolas"; ctx.textAlign = "left"
+                                                    var ssy = mt + ph - 50
+                                                    ctx.fillText("C2C: " + bSumm.c2c_frames + " (" + bSumm.c2c_pct + "%)", ml + 10, ssy)
+                                                    ctx.fillText("P2C: " + bSumm.p2c_frames + " (" + bSumm.p2c_pct + "%)", ml + 10, ssy + 16)
+                                                    ctx.fillText("Total: " + bSumm.total_frames, ml + 10, ssy + 32)
+                                                }
+                                            }
+
+                                            // ── BMS title overlay ──
+                                            if (chartsView.bmsMode !== "" && chartsView.bmsTitle) {
+                                                ctx.font = "bold 12px Consolas"
+                                                ctx.fillStyle = "#10b981"
+                                                ctx.textAlign = "center"; ctx.textBaseline = "top"
+                                                ctx.fillText("\uD83D\uDD0B " + chartsView.bmsTitle, ml + pw / 2, mt + 4)
                                             }
 
                                             // ── Vertical markers ──
@@ -7115,12 +9650,12 @@ ApplicationWindow {
                                         id: statsFloat
                                         visible: chartsView.chartReady && chartsView.showStatsOverlay && chartsView.chartSeries.length > 0
                                         x: chartArea.mLeft + 8; y: chartArea.mTop + 8
-                                        width: 220; height: 150
+                                        width: 260; height: 180
                                         z: 20
 
                                         property real contentScale: 1.0
-                                        onWidthChanged: contentScale = width / 220
-                                        onHeightChanged: contentScale = Math.min(contentScale, height / 150)
+                                        onWidthChanged: contentScale = width / 260
+                                        onHeightChanged: contentScale = Math.min(contentScale, height / 180)
 
                                         Rectangle {
                                             id: statsOverlay
@@ -7173,10 +9708,38 @@ ApplicationWindow {
                                                 }
                                             }
 
+                                            // ── Legend bar ──
+                                            Rectangle {
+                                                id: statsLegendBar
+                                                x: 0; y: statsTitleBar.height
+                                                width: parent.width; height: statsLegendRow.implicitHeight + 4
+                                                color: Qt.rgba(1, 1, 1, 0.04)
+                                                Row {
+                                                    id: statsLegendRow
+                                                    anchors.centerIn: parent
+                                                    spacing: 6 * statsFloat.contentScale
+                                                    property real fs: Math.max(6, 7 * statsFloat.contentScale)
+                                                    Text { text: "Min:"; color: "#4ade80"; font.pixelSize: statsLegendRow.fs; font.family: "Consolas"; font.bold: true }
+                                                    Text { text: "m\u00edn"; color: "#64748b"; font.pixelSize: statsLegendRow.fs; font.family: "Consolas" }
+                                                    Text { text: "|"; color: "#334155"; font.pixelSize: statsLegendRow.fs; font.family: "Consolas" }
+                                                    Text { text: "Max:"; color: "#f87171"; font.pixelSize: statsLegendRow.fs; font.family: "Consolas"; font.bold: true }
+                                                    Text { text: "m\u00e1x"; color: "#64748b"; font.pixelSize: statsLegendRow.fs; font.family: "Consolas" }
+                                                    Text { text: "|"; color: "#334155"; font.pixelSize: statsLegendRow.fs; font.family: "Consolas" }
+                                                    Text { text: "\u03bc:"; color: "#60a5fa"; font.pixelSize: statsLegendRow.fs; font.family: "Consolas"; font.bold: true }
+                                                    Text { text: "media"; color: "#64748b"; font.pixelSize: statsLegendRow.fs; font.family: "Consolas" }
+                                                    Text { text: "|"; color: "#334155"; font.pixelSize: statsLegendRow.fs; font.family: "Consolas" }
+                                                    Text { text: "\u03c3:"; color: "#fbbf24"; font.pixelSize: statsLegendRow.fs; font.family: "Consolas"; font.bold: true }
+                                                    Text { text: "desv."; color: "#64748b"; font.pixelSize: statsLegendRow.fs; font.family: "Consolas" }
+                                                    Text { text: "|"; color: "#334155"; font.pixelSize: statsLegendRow.fs; font.family: "Consolas" }
+                                                    Text { text: "N:"; color: "#94a3b8"; font.pixelSize: statsLegendRow.fs; font.family: "Consolas"; font.bold: true }
+                                                    Text { text: "puntos"; color: "#64748b"; font.pixelSize: statsLegendRow.fs; font.family: "Consolas" }
+                                                }
+                                            }
+
                                             Flickable {
-                                                x: 4; y: statsTitleBar.height + 2
+                                                x: 4; y: statsTitleBar.height + statsLegendBar.height + 4
                                                 width: parent.width - 8
-                                                height: parent.height - statsTitleBar.height - 6
+                                                height: parent.height - statsTitleBar.height - statsLegendBar.height - 8
                                                 contentWidth: chartStatsCol.width; contentHeight: chartStatsCol.height
                                                 clip: true; boundsBehavior: Flickable.StopAtBounds
 
@@ -7567,21 +10130,6 @@ ApplicationWindow {
                                                 }
                                             }
                                         }
-                                        MenuItem {
-                                            text: tr("ctx_correlation")
-                                            icon.source: iconSource("fa5s.project-diagram", "#8b5cf6", 14)
-                                            enabled: chartsView.chartReady && chartsView.selectedCols.length >= 2
-                                            onTriggered: {
-                                                chartsView._loadCorrelation()
-                                                if (chartsView.correlationData) {
-                                                    correlationDialog.cData = chartsView.correlationData
-                                                    correlationDialog.cNames = chartsView.correlationData.names || []
-                                                    correlationDialog.cMatrix = chartsView.correlationData.matrix || []
-                                                    correlationDialog.cScatter = chartsView.correlationData.scatter || []
-                                                    correlationDialog.open()
-                                                }
-                                            }
-                                        }
                                         Menu {
                                             title: chartsView.showSegTrend ? "✓ " + tr("ctx_segmented_trend") : tr("ctx_segmented_trend")
                                             icon.source: iconSource("fa5s.wave-square", "#f59e0b", 14)
@@ -7634,6 +10182,198 @@ ApplicationWindow {
                                                     enhancedCyclesDialog.eTrendSlope = chartsView.enhancedCyclesData.trend_slope || 0
                                                     enhancedCyclesDialog.open()
                                                 }
+                                            }
+                                        }
+
+                                        MenuSeparator {}
+
+                                        // ── BMS Charts ──
+                                        Menu {
+                                            title: chartsView.bmsMode !== "" ? "✓ Gráficas BMS" : "Gráficas BMS"
+                                            icon.source: iconSource("fa5s.battery-three-quarters", "#10b981", 14)
+                                            enabled: chartsView.chartReady
+
+                                            MenuItem {
+                                                text: "✖  Restaurar gráfica original"
+                                                enabled: chartsView.bmsMode !== ""
+                                                onTriggered: chartsView.exitBmsMode()
+                                            }
+                                            Menu {
+                                                title: "Estilo de gráfica"
+                                                enabled: chartsView.bmsMode !== ""
+                                                MenuItem {
+                                                    text: (chartsView.bmsChartStyle === "" ? "● " : "  ") + "Por defecto"
+                                                    onTriggered: { chartsView.bmsChartStyle = ""; chartCanvas.requestPaint() }
+                                                }
+                                                MenuItem {
+                                                    text: (chartsView.bmsChartStyle === "scatter" ? "● " : "  ") + "Puntos (scatter)"
+                                                    onTriggered: { chartsView.bmsChartStyle = "scatter"; chartCanvas.requestPaint() }
+                                                }
+                                                MenuItem {
+                                                    text: (chartsView.bmsChartStyle === "line" ? "● " : "  ") + "Línea"
+                                                    onTriggered: { chartsView.bmsChartStyle = "line"; chartCanvas.requestPaint() }
+                                                }
+                                                MenuItem {
+                                                    text: (chartsView.bmsChartStyle === "step" ? "● " : "  ") + "Escalón (step)"
+                                                    onTriggered: { chartsView.bmsChartStyle = "step"; chartCanvas.requestPaint() }
+                                                }
+                                            }
+                                            MenuSeparator {}
+                                            MenuItem {
+                                                text: (chartsView.bmsMode === "sohr_time" ? "● " : "  ") + "SOH R vs Tiempo"
+                                                onTriggered: chartsView.enterBmsMode("sohr_time", -1)
+                                            }
+                                            MenuItem {
+                                                text: (chartsView.bmsMode === "sohr_cycles" ? "● " : "  ") + "SOH R vs Ciclos"
+                                                onTriggered: chartsView.enterBmsMode("sohr_cycles", -1)
+                                            }
+                                            MenuSeparator {}
+                                            MenuItem {
+                                                text: (chartsView.bmsMode === "soh_summary_time" ? "● " : "  ") + "SOH R & SOH C vs Tiempo"
+                                                onTriggered: chartsView.enterBmsMode("soh_summary_time", -1)
+                                            }
+                                            MenuItem {
+                                                text: (chartsView.bmsMode === "soh_summary_cycles" ? "● " : "  ") + "SOH R & SOH C vs Ciclos"
+                                                onTriggered: chartsView.enterBmsMode("soh_summary_cycles", -1)
+                                            }
+                                            MenuSeparator {}
+                                            Menu {
+                                                title: "EOC / EOD" + (chartsView.bmsLogType === "com15" ? "  (no disponible)" : "")
+                                                enabled: chartsView.bmsLogType !== "com15"
+                                                Menu {
+                                                    title: "Celdas 1-8"
+                                                    MenuItem { text: (chartsView.bmsMode === "eoc_eod_time" && chartsView.bmsGroup === 0 ? "● " : "  ") + "EOC & EOD vs Tiempo"; onTriggered: chartsView.enterBmsMode("eoc_eod_time", 0) }
+                                                    MenuItem { text: (chartsView.bmsMode === "eoc_eod_cycle" && chartsView.bmsGroup === 0 ? "● " : "  ") + "EOC & EOD vs Ciclo"; onTriggered: chartsView.enterBmsMode("eoc_eod_cycle", 0) }
+                                                    MenuItem { text: (chartsView.bmsMode === "eoc_soc_time" && chartsView.bmsGroup === 0 ? "● " : "  ") + "SOC vs Tiempo"; onTriggered: chartsView.enterBmsMode("eoc_soc_time", 0) }
+                                                    MenuItem { text: (chartsView.bmsMode === "eoc_soc_cycle" && chartsView.bmsGroup === 0 ? "● " : "  ") + "SOC vs Ciclo"; onTriggered: chartsView.enterBmsMode("eoc_soc_cycle", 0) }
+                                                }
+                                                Menu {
+                                                    title: "Celdas 9-16"
+                                                    MenuItem { text: (chartsView.bmsMode === "eoc_eod_time" && chartsView.bmsGroup === 1 ? "● " : "  ") + "EOC & EOD vs Tiempo"; onTriggered: chartsView.enterBmsMode("eoc_eod_time", 1) }
+                                                    MenuItem { text: (chartsView.bmsMode === "eoc_eod_cycle" && chartsView.bmsGroup === 1 ? "● " : "  ") + "EOC & EOD vs Ciclo"; onTriggered: chartsView.enterBmsMode("eoc_eod_cycle", 1) }
+                                                    MenuItem { text: (chartsView.bmsMode === "eoc_soc_time" && chartsView.bmsGroup === 1 ? "● " : "  ") + "SOC vs Tiempo"; onTriggered: chartsView.enterBmsMode("eoc_soc_time", 1) }
+                                                    MenuItem { text: (chartsView.bmsMode === "eoc_soc_cycle" && chartsView.bmsGroup === 1 ? "● " : "  ") + "SOC vs Ciclo"; onTriggered: chartsView.enterBmsMode("eoc_soc_cycle", 1) }
+                                                }
+                                                Menu {
+                                                    title: "Celdas 17-24"
+                                                    MenuItem { text: (chartsView.bmsMode === "eoc_eod_time" && chartsView.bmsGroup === 2 ? "● " : "  ") + "EOC & EOD vs Tiempo"; onTriggered: chartsView.enterBmsMode("eoc_eod_time", 2) }
+                                                    MenuItem { text: (chartsView.bmsMode === "eoc_eod_cycle" && chartsView.bmsGroup === 2 ? "● " : "  ") + "EOC & EOD vs Ciclo"; onTriggered: chartsView.enterBmsMode("eoc_eod_cycle", 2) }
+                                                    MenuItem { text: (chartsView.bmsMode === "eoc_soc_time" && chartsView.bmsGroup === 2 ? "● " : "  ") + "SOC vs Tiempo"; onTriggered: chartsView.enterBmsMode("eoc_soc_time", 2) }
+                                                    MenuItem { text: (chartsView.bmsMode === "eoc_soc_cycle" && chartsView.bmsGroup === 2 ? "● " : "  ") + "SOC vs Ciclo"; onTriggered: chartsView.enterBmsMode("eoc_soc_cycle", 2) }
+                                                }
+                                            }
+                                            MenuSeparator {}
+                                            MenuItem {
+                                                text: (chartsView.bmsMode === "balance_timeline" ? "● " : "  ") + "Estado de Balanceo" + (chartsView.bmsLogType === "com15" ? "  (no disponible)" : "")
+                                                enabled: chartsView.bmsLogType !== "com15"
+                                                onTriggered: chartsView.enterBmsMode("balance_timeline", -1)
+                                            }
+                                            MenuSeparator {}
+                                            Menu {
+                                                title: "Impedancia (R0)"
+                                                Menu {
+                                                    title: "Celdas 1-8"
+                                                    MenuItem { text: (chartsView.bmsMode === "r0_time" && chartsView.bmsGroup === 0 ? "● " : "  ") + "R0 vs Tiempo"; onTriggered: chartsView.enterBmsMode("r0_time", 0) }
+                                                    MenuItem { text: (chartsView.bmsMode === "r0_cycles" && chartsView.bmsGroup === 0 ? "● " : "  ") + "R0 vs Ciclos"; onTriggered: chartsView.enterBmsMode("r0_cycles", 0) }
+                                                }
+                                                Menu {
+                                                    title: "Celdas 9-16"
+                                                    MenuItem { text: (chartsView.bmsMode === "r0_time" && chartsView.bmsGroup === 1 ? "● " : "  ") + "R0 vs Tiempo"; onTriggered: chartsView.enterBmsMode("r0_time", 1) }
+                                                    MenuItem { text: (chartsView.bmsMode === "r0_cycles" && chartsView.bmsGroup === 1 ? "● " : "  ") + "R0 vs Ciclos"; onTriggered: chartsView.enterBmsMode("r0_cycles", 1) }
+                                                }
+                                                Menu {
+                                                    title: "Celdas 17-24"
+                                                    MenuItem { text: (chartsView.bmsMode === "r0_time" && chartsView.bmsGroup === 2 ? "● " : "  ") + "R0 vs Tiempo"; onTriggered: chartsView.enterBmsMode("r0_time", 2) }
+                                                    MenuItem { text: (chartsView.bmsMode === "r0_cycles" && chartsView.bmsGroup === 2 ? "● " : "  ") + "R0 vs Ciclos"; onTriggered: chartsView.enterBmsMode("r0_cycles", 2) }
+                                                }
+                                            }
+                                            Menu {
+                                                title: "VOC (Tensión en Reposo)" + (chartsView.bmsLogType === "com15" ? "  (no disponible)" : "")
+                                                enabled: chartsView.bmsLogType !== "com15"
+                                                Menu {
+                                                    title: "Celdas 1-8"
+                                                    MenuItem { text: (chartsView.bmsMode === "voc_time" && chartsView.bmsGroup === 0 ? "● " : "  ") + "VOC vs Tiempo"; onTriggered: chartsView.enterBmsMode("voc_time", 0) }
+                                                    MenuItem { text: (chartsView.bmsMode === "voc_cycles" && chartsView.bmsGroup === 0 ? "● " : "  ") + "VOC vs Ciclos"; onTriggered: chartsView.enterBmsMode("voc_cycles", 0) }
+                                                }
+                                                Menu {
+                                                    title: "Celdas 9-16"
+                                                    MenuItem { text: (chartsView.bmsMode === "voc_time" && chartsView.bmsGroup === 1 ? "● " : "  ") + "VOC vs Tiempo"; onTriggered: chartsView.enterBmsMode("voc_time", 1) }
+                                                    MenuItem { text: (chartsView.bmsMode === "voc_cycles" && chartsView.bmsGroup === 1 ? "● " : "  ") + "VOC vs Ciclos"; onTriggered: chartsView.enterBmsMode("voc_cycles", 1) }
+                                                }
+                                                Menu {
+                                                    title: "Celdas 17-24"
+                                                    MenuItem { text: (chartsView.bmsMode === "voc_time" && chartsView.bmsGroup === 2 ? "● " : "  ") + "VOC vs Tiempo"; onTriggered: chartsView.enterBmsMode("voc_time", 2) }
+                                                    MenuItem { text: (chartsView.bmsMode === "voc_cycles" && chartsView.bmsGroup === 2 ? "● " : "  ") + "VOC vs Ciclos"; onTriggered: chartsView.enterBmsMode("voc_cycles", 2) }
+                                                }
+                                            }
+                                            Menu {
+                                                title: "Capacidad (Q)"
+                                                Menu {
+                                                    title: "Celdas 1-8"
+                                                    MenuItem { text: (chartsView.bmsMode === "q_time" && chartsView.bmsGroup === 0 ? "● " : "  ") + "Q vs Tiempo"; onTriggered: chartsView.enterBmsMode("q_time", 0) }
+                                                    MenuItem { text: (chartsView.bmsMode === "q_cycles" && chartsView.bmsGroup === 0 ? "● " : "  ") + "Q vs Ciclos"; onTriggered: chartsView.enterBmsMode("q_cycles", 0) }
+                                                }
+                                                Menu {
+                                                    title: "Celdas 9-16"
+                                                    MenuItem { text: (chartsView.bmsMode === "q_time" && chartsView.bmsGroup === 1 ? "● " : "  ") + "Q vs Tiempo"; onTriggered: chartsView.enterBmsMode("q_time", 1) }
+                                                    MenuItem { text: (chartsView.bmsMode === "q_cycles" && chartsView.bmsGroup === 1 ? "● " : "  ") + "Q vs Ciclos"; onTriggered: chartsView.enterBmsMode("q_cycles", 1) }
+                                                }
+                                                Menu {
+                                                    title: "Celdas 17-24"
+                                                    MenuItem { text: (chartsView.bmsMode === "q_time" && chartsView.bmsGroup === 2 ? "● " : "  ") + "Q vs Tiempo"; onTriggered: chartsView.enterBmsMode("q_time", 2) }
+                                                    MenuItem { text: (chartsView.bmsMode === "q_cycles" && chartsView.bmsGroup === 2 ? "● " : "  ") + "Q vs Ciclos"; onTriggered: chartsView.enterBmsMode("q_cycles", 2) }
+                                                }
+                                            }
+
+                                            // ── COM15-only: firmware-reported R and C, balance histograms ──
+                                            MenuSeparator { visible: chartsView.bmsLogType === "com15" }
+                                            Menu {
+                                                title: "Resistencia (R) filtrada"
+                                                visible: chartsView.bmsLogType === "com15"
+                                                Menu {
+                                                    title: "Celdas 1-8"
+                                                    MenuItem { text: (chartsView.bmsMode === "r_time" && chartsView.bmsGroup === 0 ? "● " : "  ") + "R vs Tiempo"; onTriggered: chartsView.enterBmsMode("r_time", 0) }
+                                                    MenuItem { text: (chartsView.bmsMode === "r_cycles" && chartsView.bmsGroup === 0 ? "● " : "  ") + "R vs Ciclos"; onTriggered: chartsView.enterBmsMode("r_cycles", 0) }
+                                                }
+                                                Menu {
+                                                    title: "Celdas 9-16"
+                                                    MenuItem { text: (chartsView.bmsMode === "r_time" && chartsView.bmsGroup === 1 ? "● " : "  ") + "R vs Tiempo"; onTriggered: chartsView.enterBmsMode("r_time", 1) }
+                                                    MenuItem { text: (chartsView.bmsMode === "r_cycles" && chartsView.bmsGroup === 1 ? "● " : "  ") + "R vs Ciclos"; onTriggered: chartsView.enterBmsMode("r_cycles", 1) }
+                                                }
+                                                Menu {
+                                                    title: "Celdas 17-24"
+                                                    MenuItem { text: (chartsView.bmsMode === "r_time" && chartsView.bmsGroup === 2 ? "● " : "  ") + "R vs Tiempo"; onTriggered: chartsView.enterBmsMode("r_time", 2) }
+                                                    MenuItem { text: (chartsView.bmsMode === "r_cycles" && chartsView.bmsGroup === 2 ? "● " : "  ") + "R vs Ciclos"; onTriggered: chartsView.enterBmsMode("r_cycles", 2) }
+                                                }
+                                            }
+                                            Menu {
+                                                title: "Capacidad (C) filtrada"
+                                                visible: chartsView.bmsLogType === "com15"
+                                                Menu {
+                                                    title: "Celdas 1-8"
+                                                    MenuItem { text: (chartsView.bmsMode === "c_time" && chartsView.bmsGroup === 0 ? "● " : "  ") + "C vs Tiempo"; onTriggered: chartsView.enterBmsMode("c_time", 0) }
+                                                    MenuItem { text: (chartsView.bmsMode === "c_cycles" && chartsView.bmsGroup === 0 ? "● " : "  ") + "C vs Ciclos"; onTriggered: chartsView.enterBmsMode("c_cycles", 0) }
+                                                }
+                                                Menu {
+                                                    title: "Celdas 9-16"
+                                                    MenuItem { text: (chartsView.bmsMode === "c_time" && chartsView.bmsGroup === 1 ? "● " : "  ") + "C vs Tiempo"; onTriggered: chartsView.enterBmsMode("c_time", 1) }
+                                                    MenuItem { text: (chartsView.bmsMode === "c_cycles" && chartsView.bmsGroup === 1 ? "● " : "  ") + "C vs Ciclos"; onTriggered: chartsView.enterBmsMode("c_cycles", 1) }
+                                                }
+                                                Menu {
+                                                    title: "Celdas 17-24"
+                                                    MenuItem { text: (chartsView.bmsMode === "c_time" && chartsView.bmsGroup === 2 ? "● " : "  ") + "C vs Tiempo"; onTriggered: chartsView.enterBmsMode("c_time", 2) }
+                                                    MenuItem { text: (chartsView.bmsMode === "c_cycles" && chartsView.bmsGroup === 2 ? "● " : "  ") + "C vs Ciclos"; onTriggered: chartsView.enterBmsMode("c_cycles", 2) }
+                                                }
+                                            }
+                                            MenuItem {
+                                                text: (chartsView.bmsMode === "c2c_hist" ? "● " : "  ") + "Histograma C2C por celda"
+                                                visible: chartsView.bmsLogType === "com15"
+                                                onTriggered: chartsView.enterBmsMode("c2c_hist", -1)
+                                            }
+                                            MenuItem {
+                                                text: (chartsView.bmsMode === "p2c_hist" ? "● " : "  ") + "Histograma P2C por celda"
+                                                visible: chartsView.bmsLogType === "com15"
+                                                onTriggered: chartsView.enterBmsMode("p2c_hist", -1)
                                             }
                                         }
 
@@ -10143,147 +12883,6 @@ ApplicationWindow {
     }
 
     // ═══════════════════════════════════════════
-    //  CHART — CORRELATION DIALOG
-    // ═══════════════════════════════════════════
-    Dialog {
-        id: correlationDialog
-        title: tr("ctx_correlation")
-        anchors.centerIn: parent
-        width: Math.min(720, root.width * 0.85)
-        height: Math.min(560, root.height * 0.85)
-        modal: true; padding: 16
-
-        property var cData: null
-        property var cNames: []
-        property var cMatrix: []
-        property var cScatter: []
-
-        background: Rectangle {
-            color: colors.surface || "#282840"
-            radius: 12; border.color: colors.border || "#334155"
-        }
-        header: Rectangle {
-            height: 40; color: "transparent"
-            Text { text: "📊 " + tr("ctx_correlation"); color: colors.text || "#e2e8f0"; font.pixelSize: 16; font.bold: true; anchors.centerIn: parent }
-        }
-
-        Flickable {
-            anchors.fill: parent; clip: true
-            contentHeight: corrCol.height
-            boundsBehavior: Flickable.StopAtBounds
-
-            ColumnLayout {
-                id: corrCol
-                width: parent.width; spacing: 12
-
-                // Correlation matrix
-                Text { text: "Matriz de correlación (Pearson)"; color: colors.accent || "#06b6d4"; font.pixelSize: 14; font.bold: true }
-
-                Grid {
-                    columns: (correlationDialog.cData && correlationDialog.cNames) ? correlationDialog.cNames.length + 1 : 1
-                    spacing: 1
-                    visible: correlationDialog.cData && correlationDialog.cMatrix
-
-                    // Header row
-                    Rectangle { width: 100; height: 24; color: "transparent" }
-                    Repeater {
-                        model: correlationDialog.cData ? correlationDialog.cNames : []
-                        Rectangle {
-                            required property string modelData
-                            width: 70; height: 24; color: (colors.surface || "#282840")
-                            Text { anchors.centerIn: parent; text: modelData.substring(modelData.lastIndexOf(" – ") + 3, modelData.lastIndexOf(" – ") + 3 + 8)
-                                   color: colors.text || "#e2e8f0"; font.pixelSize: 8; elide: Text.ElideRight }
-                        }
-                    }
-                    // Data rows
-                    Repeater {
-                        model: correlationDialog.cData ? correlationDialog.cNames.length : 0
-                        Row {
-                            required property int index
-                            spacing: 1
-                            Rectangle {
-                                width: 100; height: 24; color: (colors.surface || "#282840")
-                                Text { anchors.centerIn: parent
-                                       text: correlationDialog.cNames[parent.parent.index].substring(correlationDialog.cNames[parent.parent.index].lastIndexOf(" – ") + 3)
-                                       color: colors.text || "#e2e8f0"; font.pixelSize: 8; elide: Text.ElideRight
-                                       width: 96; horizontalAlignment: Text.AlignHCenter }
-                            }
-                            Repeater {
-                                model: correlationDialog.cData ? correlationDialog.cNames.length : 0
-                                Rectangle {
-                                    required property int index
-                                    property real r: correlationDialog.cMatrix[parent.parent.index][index]
-                                    width: 70; height: 24
-                                    color: r > 0.7 ? "#22c55e40" : r < -0.7 ? "#ef444440" : r > 0.3 || r < -0.3 ? "#f59e0b20" : "transparent"
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: parent.r.toFixed(3)
-                                        color: parent.r > 0.7 ? "#22c55e" : parent.r < -0.7 ? "#ef4444" : (colors.text || "#e2e8f0")
-                                        font.pixelSize: 11; font.bold: Math.abs(parent.r) > 0.7
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Scatter plots
-                Text {
-                    text: "Diagramas de dispersión"
-                    color: colors.accent || "#06b6d4"; font.pixelSize: 14; font.bold: true
-                    visible: correlationDialog.cData && correlationDialog.cScatter && correlationDialog.cScatter.length > 0
-                }
-                Flow {
-                    Layout.fillWidth: true; spacing: 8
-                    visible: correlationDialog.cData && correlationDialog.cScatter
-                    Repeater {
-                        model: correlationDialog.cData ? correlationDialog.cScatter.length : 0
-                        Rectangle {
-                            required property int index
-                            property var sc: correlationDialog.cScatter[index]
-                            width: 210; height: 170; radius: 8
-                            color: (colors.graphBg || "#0f172a")
-                            border.color: colors.border || "#334155"
-
-                            Column {
-                                anchors.fill: parent; anchors.margins: 6; spacing: 2
-                                Text {
-                                    text: sc.nx.split(" – ").pop() + " vs " + sc.ny.split(" – ").pop()
-                                    color: colors.text || "#e2e8f0"; font.pixelSize: 9; elide: Text.ElideRight
-                                    width: parent.width
-                                }
-                                Text { text: "r = " + sc.r.toFixed(3); color: sc.r > 0.7 ? "#22c55e" : sc.r < -0.7 ? "#ef4444" : "#f59e0b"; font.pixelSize: 10; font.bold: true }
-                                Canvas {
-                                    width: parent.width; height: 120
-                                    onPaint: {
-                                        var ctx2 = getContext("2d")
-                                        ctx2.clearRect(0, 0, width, height)
-                                        if (!sc || !sc.x || sc.x.length < 2) return
-                                        var pad2 = 4, w2 = width - pad2 * 2, h2 = height - pad2 * 2
-                                        var xmn = sc.x[0], xmx = sc.x[0], ymn = sc.y[0], ymx = sc.y[0]
-                                        for (var k = 1; k < sc.x.length; k++) {
-                                            if (sc.x[k] < xmn) xmn = sc.x[k]; if (sc.x[k] > xmx) xmx = sc.x[k]
-                                            if (sc.y[k] < ymn) ymn = sc.y[k]; if (sc.y[k] > ymx) ymx = sc.y[k]
-                                        }
-                                        var xr = xmx - xmn || 1, yr = ymx - ymn || 1
-                                        ctx2.fillStyle = "#06b6d440"
-                                        for (k = 0; k < sc.x.length; k++) {
-                                            var px = pad2 + ((sc.x[k] - xmn) / xr) * w2
-                                            var py = pad2 + h2 - ((sc.y[k] - ymn) / yr) * h2
-                                            ctx2.beginPath(); ctx2.arc(px, py, 2, 0, 6.28); ctx2.fill()
-                                        }
-                                    }
-                                    Component.onCompleted: requestPaint()
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // ═══════════════════════════════════════════
     //  CHART — THRESHOLD CROSSINGS TABLE DIALOG
     // ═══════════════════════════════════════════
     Dialog {
@@ -10582,12 +13181,85 @@ ApplicationWindow {
         }
     }
 
+    // ═══════════════════════════════════════════
+    //  BMS CSV EXPORT DIALOGS (Save single table / Save folder)
+    //  Format: compañero (sep=';', decimal=',', nombres de archivo mapeados)
+    // ═══════════════════════════════════════════
+    FileDialog {
+        id: bmsSaveTableCsvDialog
+        title: "Exportar tabla BMS a CSV"
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["CSV files (*.csv)"]
+        defaultSuffix: "csv"
+
+        // contexto
+        property string pendingTable: ""
+        property var statusCallback: null   // function(msg) { ... } opcional
+        property string toastFallback: ""    // mensaje toast si no hay callback
+
+        function _toLocalPath(urlStr) {
+            var p = String(urlStr)
+            if (Qt.platform.os === "windows") p = p.replace("file:///", "")
+            else p = p.replace("file://", "")
+            return decodeURIComponent(p)
+        }
+
+        onAccepted: {
+            var path = _toLocalPath(selectedFile)
+            if (!path.toLowerCase().endsWith(".csv")) path += ".csv"
+            var r = bmsManager.exportTableCsv(pendingTable, path)
+            var msg = r.error ? ("✗ " + r.error) : ("✓ " + r.rows + " filas → " + path)
+            if (statusCallback) statusCallback(msg)
+            else { toastText.text = msg; toastPopup.open() }
+        }
+    }
+
+    FolderDialog {
+        id: bmsExportTablesFolderDialog
+        title: "Seleccionar carpeta destino (se creará CSV_tables/)"
+
+        property var pendingTables: []
+        property var statusCallback: null
+        property string familyLabel: ""
+
+        function _toLocalPath(urlStr) {
+            var p = String(urlStr)
+            if (Qt.platform.os === "windows") p = p.replace("file:///", "")
+            else p = p.replace("file://", "")
+            return decodeURIComponent(p)
+        }
+
+        onAccepted: {
+            var folder = _toLocalPath(selectedFolder)
+            var msg
+            if (pendingTables.length === 0) {
+                var r1 = bmsManager.exportAllTables(folder)
+                if (r1.error) msg = "✗ " + r1.error
+                else {
+                    var total = 0
+                    for (var k in r1.results) total += r1.results[k]
+                    msg = "✓ " + Object.keys(r1.results).length + " CSVs (" + total + " filas) → " + r1.folder
+                }
+            } else {
+                var r2 = bmsManager.exportTablesToFolder(pendingTables, folder)
+                if (r2.error && r2.ok === 0) msg = "✗ " + r2.error
+                else {
+                    var prefix = familyLabel ? ("✓ " + familyLabel + " → ") : "✓ "
+                    msg = prefix + r2.ok + " tablas, " + r2.rows + " filas → " + r2.folder
+                    if (r2.error) msg += " (avisos: " + r2.error + ")"
+                }
+            }
+            if (statusCallback) statusCallback(msg)
+            else { toastText.text = msg; toastPopup.open() }
+        }
+    }
+
     Dialog {
         id: statsDialog
         title: tr("stats_title")
         anchors.centerIn: parent
-        width: 380
-        height: Math.min(statsDialogBody.implicitHeight + 160, root.height * 0.8)
+        width: 420
+        height: Math.min(statsDialogBodyCol.implicitHeight + 160, root.height * 0.8)
         modal: true
         padding: 20
         topPadding: 0
@@ -10644,17 +13316,47 @@ ApplicationWindow {
                 anchors.fill: parent
                 anchors.margins: 12
                 contentWidth: width
-                contentHeight: statsDialogBody.implicitHeight
+                contentHeight: statsDialogBodyCol.implicitHeight
                 flickableDirection: Flickable.VerticalFlick
                 boundsBehavior: Flickable.StopAtBounds
 
-                Text {
-                    id: statsDialogBody
+                Column {
+                    id: statsDialogBodyCol
                     width: statsFlickable.width
-                    color: colors.text || "#e2e8f0"
-                    font.pixelSize: 14
-                    font.family: "Consolas"
-                    wrapMode: Text.WordWrap
+                    spacing: 8
+
+                    Rectangle {
+                        width: parent.width
+                        height: statsLegendItems.implicitHeight + 14
+                        radius: 6
+                        color: (colors.accent || "#06b6d4") + "10"
+                        border.color: (colors.accent || "#06b6d4") + "30"
+                        border.width: 1
+                        Column {
+                            id: statsLegendItems
+                            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 7 }
+                            spacing: 2
+                            Text { text: "\ud83d\udcca Leyenda:"; color: colors.accent || "#06b6d4"; font.pixelSize: 12; font.family: "Consolas"; font.bold: true }
+                            Text { text: "  Puntos \u2014 Total de muestras registradas"; color: "#94a3b8"; font.pixelSize: 11; font.family: "Consolas" }
+                            Text { text: "  Min \u2014 Valor m\u00ednimo registrado"; color: "#4ade80"; font.pixelSize: 11; font.family: "Consolas" }
+                            Text { text: "  Max \u2014 Valor m\u00e1ximo registrado"; color: "#f87171"; font.pixelSize: 11; font.family: "Consolas" }
+                            Text { text: "  Media \u2014 Promedio aritm\u00e9tico"; color: colors.text || "#e2e8f0"; font.pixelSize: 11; font.family: "Consolas" }
+                            Text { text: "  Std (\u03c3) \u2014 Desviaci\u00f3n est\u00e1ndar (dispersi\u00f3n)"; color: "#fbbf24"; font.pixelSize: 11; font.family: "Consolas" }
+                            Text { text: "  Rango X \u2014 Intervalo del eje temporal"; color: "#94a3b8"; font.pixelSize: 11; font.family: "Consolas" }
+                            Text { text: "  Ciclos \u2014 Oscilaciones completas detectadas"; color: "#94a3b8"; font.pixelSize: 11; font.family: "Consolas" }
+                        }
+                    }
+
+                    Rectangle { width: parent.width; height: 1; color: (colors.border || "#334155") + "60" }
+
+                    Text {
+                        id: statsDialogBody
+                        width: parent.width
+                        color: colors.text || "#e2e8f0"
+                        font.pixelSize: 14
+                        font.family: "Consolas"
+                        wrapMode: Text.WordWrap
+                    }
                 }
 
                 ScrollBar.vertical: ScrollBar {
@@ -10756,6 +13458,30 @@ ApplicationWindow {
                     id: allStatsColumn
                     width: allStatsFlick.width
                     spacing: 0
+
+                    // Legend
+                    Rectangle {
+                        width: parent.width
+                        height: allStatsLegendItems.implicitHeight + 14
+                        radius: 6
+                        color: (colors.accent || "#06b6d4") + "10"
+                        border.color: (colors.accent || "#06b6d4") + "30"
+                        border.width: 1
+                        Column {
+                            id: allStatsLegendItems
+                            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 7 }
+                            spacing: 2
+                            Text { text: "\ud83d\udcca Descripci\u00f3n de columnas:"; color: colors.accent || "#06b6d4"; font.pixelSize: 11; font.family: "Consolas"; font.bold: true }
+                            Text { text: "  Par\u00e1metro \u2014 Nombre del canal decodificado"; color: "#94a3b8"; font.pixelSize: 10; font.family: "Consolas" }
+                            Text { text: "  Uds \u2014 Unidades de medida del par\u00e1metro"; color: "#94a3b8"; font.pixelSize: 10; font.family: "Consolas" }
+                            Text { text: "  Min \u2014 Valor m\u00ednimo registrado"; color: "#4ade80"; font.pixelSize: 10; font.family: "Consolas" }
+                            Text { text: "  Max \u2014 Valor m\u00e1ximo registrado"; color: "#f87171"; font.pixelSize: 10; font.family: "Consolas" }
+                            Text { text: "  Media \u2014 Promedio aritm\u00e9tico de los valores"; color: colors.text || "#e2e8f0"; font.pixelSize: 10; font.family: "Consolas" }
+                            Text { text: "  \u03c3 \u2014 Desviaci\u00f3n est\u00e1ndar (dispersi\u00f3n respecto a la media)"; color: "#fbbf24"; font.pixelSize: 10; font.family: "Consolas" }
+                            Text { text: "  N \u2014 N\u00famero total de muestras v\u00e1lidas"; color: "#94a3b8"; font.pixelSize: 10; font.family: "Consolas" }
+                        }
+                    }
+                    Item { width: 1; height: 6 }
 
                     // Table header
                     Row {
@@ -10986,6 +13712,213 @@ ApplicationWindow {
             running: toastPopup.visible
             interval: 2000
             onTriggered: toastPopup.close()
+        }
+    }
+
+    // ═══════════════════════════════════════════
+    //  COM15 STANDALONE ANALYSIS POPUP
+    // ═══════════════════════════════════════════
+    Popup {
+        id: com15StandalonePopup
+        parent: Overlay.overlay
+        modal: true
+        dim: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        width: root.width
+        height: root.height
+        x: 0; y: 0
+        padding: 0
+
+        property string selectedFolder: ""
+
+        background: Rectangle {
+            color: colors.background || "#1e1e2e"
+        }
+
+        onAboutToShow: {
+            // Reset state each time it opens
+            com15StandalonePopup.selectedFolder = ""
+            com15StandalonePanelLoader.active = false
+        }
+
+        FolderDialog {
+            id: com15FolderDialog
+            title: "Seleccionar carpeta con logs BMS COM15"
+            currentFolder: graphManager ? ("file:///" + graphManager.logsDirectory()) : ""
+            onAccepted: {
+                var p = selectedFolder.toString()
+                if (Qt.platform.os === "windows") p = p.replace("file:///", "")
+                else p = p.replace("file://", "")
+                p = decodeURIComponent(p)
+                com15StandalonePopup.selectedFolder = p
+                com15StandalonePanelLoader.active = true
+            }
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 0
+
+            // Top bar
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 56
+                color: colors.surface || "#282840"
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 20
+                    anchors.rightMargin: 16
+                    spacing: 12
+
+                    Image {
+                        source: iconSource("fa5s.microchip", colors.accent || "#06b6d4", 22)
+                        sourceSize: Qt.size(22, 22); smooth: true
+                    }
+                    Text {
+                        text: "Com15 análisis"
+                        color: colors.text || "#e2e8f0"
+                        font.pixelSize: 18; font.bold: true
+                    }
+                    Text {
+                        visible: com15StandalonePopup.selectedFolder !== ""
+                        text: "— " + com15StandalonePopup.selectedFolder
+                        color: colors.textSecondary || "#94a3b8"
+                        font.pixelSize: 12
+                        elide: Text.ElideMiddle
+                        Layout.fillWidth: true
+                    }
+                    Item {
+                        Layout.fillWidth: true
+                        visible: com15StandalonePopup.selectedFolder === ""
+                    }
+
+                    // Change folder
+                    Rectangle {
+                        Layout.preferredWidth: 200
+                        Layout.preferredHeight: 36
+                        radius: 8
+                        color: com15FolderMA.containsMouse
+                            ? (colors.hover || "#334155") : (colors.background || "#1e1e2e")
+                        border.color: colors.border || "#334155"
+                        border.width: 1
+
+                        Row {
+                            anchors.centerIn: parent; spacing: 8
+                            Image {
+                                source: iconSource("fa5s.folder-open", colors.text || "#e2e8f0", 13)
+                                sourceSize: Qt.size(13, 13); smooth: true
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                            Text {
+                                text: com15StandalonePopup.selectedFolder === ""
+                                    ? "Seleccionar carpeta…" : "Cambiar carpeta"
+                                color: colors.text || "#e2e8f0"
+                                font.pixelSize: 13
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                        }
+                        MouseArea {
+                            id: com15FolderMA
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: com15FolderDialog.open()
+                        }
+                    }
+
+                    // Close
+                    Rectangle {
+                        Layout.preferredWidth: 36
+                        Layout.preferredHeight: 36
+                        radius: 8
+                        color: com15CloseMA.containsMouse ? (colors.danger || "#ef4444") : "transparent"
+                        Image {
+                            anchors.centerIn: parent
+                            source: iconSource("fa5s.times",
+                                com15CloseMA.containsMouse ? "#ffffff" : (colors.text || "#e2e8f0"), 16)
+                            sourceSize: Qt.size(16, 16); smooth: true
+                        }
+                        MouseArea {
+                            id: com15CloseMA
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: com15StandalonePopup.close()
+                        }
+                    }
+                }
+            }
+
+            // Body: either prompt or embedded BMS panel
+            Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+
+                // Placeholder when no folder picked
+                ColumnLayout {
+                    anchors.centerIn: parent
+                    spacing: 16
+                    visible: com15StandalonePopup.selectedFolder === ""
+
+                    Image {
+                        Layout.alignment: Qt.AlignHCenter
+                        source: iconSource("fa5s.folder-open", colors.accent || "#06b6d4", 64)
+                        sourceSize: Qt.size(64, 64); smooth: true
+                        opacity: 0.8
+                    }
+                    Text {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: "Selecciona una carpeta con logs COM15"
+                        color: colors.text || "#e2e8f0"
+                        font.pixelSize: 18; font.bold: true
+                    }
+                    Text {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: "Abrirá bms_data.db o importará logs sin necesidad de cargar una gráfica"
+                        color: colors.textSecondary || "#94a3b8"
+                        font.pixelSize: 13
+                    }
+                    Rectangle {
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.preferredWidth: 240
+                        Layout.preferredHeight: 44
+                        radius: 10
+                        color: com15PickMA.containsMouse
+                            ? (colors.accent || "#06b6d4") : (colors.primary || "#7c3aed")
+                        Text {
+                            anchors.centerIn: parent
+                            text: "Seleccionar carpeta"
+                            color: "#ffffff"
+                            font.pixelSize: 14; font.bold: true
+                        }
+                        MouseArea {
+                            id: com15PickMA
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: com15FolderDialog.open()
+                        }
+                    }
+                }
+
+                // Embedded standalone panel
+                Loader {
+                    id: com15StandalonePanelLoader
+                    anchors.fill: parent
+                    active: false
+                    sourceComponent: graphPanelComponent
+                    onLoaded: {
+                        if (item) {
+                            item.bmsStandaloneFolder = com15StandalonePopup.selectedFolder
+                            item.isBms = true
+                            item.comSubtype = "com15"
+                            item.bmsCurrentTab = 1
+                        }
+                    }
+                }
+            }
         }
     }
 }

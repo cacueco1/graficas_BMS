@@ -125,7 +125,6 @@ TRANSLATIONS = {
         # Chart advanced analysis
         "ctx_detect_anomalies": "Detectar anomalías",
         "ctx_load_reference": "Comparar con referencia (CSV)",
-        "ctx_correlation": "Correlación entre series",
         "ctx_segmented_trend": "Tendencia por segmentos",
         "ctx_export_visible_csv": "Exportar zona visible (CSV)",
         "ctx_export_visible_png": "Exportar zona visible (PNG)",
@@ -305,7 +304,6 @@ TRANSLATIONS = {
         # Chart advanced analysis
         "ctx_detect_anomalies": "Detect anomalies",
         "ctx_load_reference": "Compare with reference (CSV)",
-        "ctx_correlation": "Series correlation",
         "ctx_segmented_trend": "Segmented trend",
         "ctx_export_visible_csv": "Export visible zone (CSV)",
         "ctx_export_visible_png": "Export visible zone (PNG)",

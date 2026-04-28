@@ -34,7 +34,11 @@ from src.managers.theme_manager import ThemeManager
 from src.managers.translation_manager import TranslationManager
 from src.managers.notes_manager import NotesManager
 from src.managers.bms_manager import BmsManager
-from src.graph_widget_provider import GraphWidgetProvider, GraphImageProvider
+from src.graph_widget_provider import (
+    GraphWidgetProvider,
+    GraphImageProvider,
+    BmsGraphProvider,
+)
 from src.icon_provider import IconProvider
 
 
@@ -53,6 +57,7 @@ def main():
     translation_mgr = TranslationManager(settings_mgr)
     graph_mgr = GraphManager(settings_mgr, logs_dir)
     bms_mgr = BmsManager()
+    bms_graph_provider = BmsGraphProvider()
     notes_dir = os.path.join(EXE_DIR, "notes")
     notes_mgr = NotesManager(notes_dir)
     graph_widget_provider = GraphWidgetProvider(graph_mgr)
@@ -66,6 +71,7 @@ def main():
     # Register graph image provider
     graph_image_provider = GraphImageProvider(graph_mgr)
     engine.addImageProvider("graphs", graph_image_provider)
+    engine.addImageProvider("bmsgraphs", bms_graph_provider.createImageProvider())
 
     # Expose to QML
     ctx = engine.rootContext()
@@ -74,6 +80,7 @@ def main():
     ctx.setContextProperty("translationManager", translation_mgr)
     ctx.setContextProperty("graphManager", graph_mgr)
     ctx.setContextProperty("bmsManager", bms_mgr)
+    ctx.setContextProperty("bmsGraphProvider", bms_graph_provider)
     ctx.setContextProperty("notesManager", notes_mgr)
     ctx.setContextProperty("graphWidgetProvider", graph_widget_provider)
 

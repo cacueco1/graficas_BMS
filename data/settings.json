@@ -1,6 +1,6 @@
 {
     "language": "es",
-    "theme": "dark",
+    "theme": "light",
     "graphs": [
         "ac786b74",
         "32434f24",
@@ -13,7 +13,19 @@
         "a7c7a187",
         "1b1ec0d8",
         "019392ca",
-        "a60f74ee"
+        "a60f74ee",
+        "6d282b2e",
+        "4c94d763",
+        "8768aaad",
+        "84df976d",
+        "b5da9c43",
+        "6f3f919b",
+        "9bd78ff3",
+        "4f7ab1df",
+        "bfc9fe8d",
+        "dc382251",
+        "a9e37a26",
+        "09b772d9"
     ],
     "accentColor": "#3b82f6",
     "split2Layout": "stacked"

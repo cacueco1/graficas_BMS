@@ -9,15 +9,16 @@
 5. [Barra Lateral — Gráficas](#barra-lateral--gráficas)
 6. [Visualización de Gráficas](#visualización-de-gráficas)
 7. [Formato 1553 ICD — Pestañas Especiales](#formato-1553-icd--pestañas-especiales)
-8. [Tipos de Gráfica](#tipos-de-gráfica)
-9. [Interacción con las Gráficas](#interacción-con-las-gráficas)
-10. [Menú Contextual de Gráfica](#menú-contextual-de-gráfica)
-11. [Timeline Multi-Gráfica](#timeline-multi-gráfica)
-12. [Anotaciones: Marcadores y Umbrales](#anotaciones-marcadores-y-umbrales)
-13. [Exportación de Datos e Imágenes](#exportación-de-datos-e-imágenes)
-14. [Notas](#notas)
-15. [Configuración](#configuración)
-16. [Atajos de Teclado y Ratón](#atajos-de-teclado-y-ratón)
+8. [Análisis BMS (COM15)](#análisis-bms-com15)
+9. [Tipos de Gráfica](#tipos-de-gráfica)
+10. [Interacción con las Gráficas](#interacción-con-las-gráficas)
+11. [Menú Contextual de Gráfica](#menú-contextual-de-gráfica)
+12. [Timeline Multi-Gráfica](#timeline-multi-gráfica)
+13. [Anotaciones: Marcadores y Umbrales](#anotaciones-marcadores-y-umbrales)
+14. [Exportación de Datos e Imágenes](#exportación-de-datos-e-imágenes)
+15. [Notas](#notas)
+16. [Configuración](#configuración)
+17. [Atajos de Teclado y Ratón](#atajos-de-teclado-y-ratón)
 
 ---
 
@@ -36,7 +37,7 @@
 
 ### Estructura de carpetas
 
-| Carpeta  | Contenido                                      |
+| Carpeta  | Contenido                                       |
 |----------|-------------------------------------------------|
 | `logs/`  | Archivos de datos a analizar                    |
 | `notes/` | Notas creadas por el usuario (Markdown, etc.)   |
@@ -49,7 +50,7 @@
 La ventana se divide en tres zonas principales:
 
 ```
-┌──────────────┬─────────────────────────────────┐
+┌──────────────┬───────────────────────────────  ──┐
 │              │                                   │
 │  Barra       │       Área de Gráficas            │
 │  Lateral     │   (hasta 4 gráficas visibles)     │
@@ -58,7 +59,7 @@ La ventana se divide en tres zonas principales:
 │ · Notas      │                                   │
 │ · Ajustes    │                                   │
 │              │                                   │
-└──────────────┴─────────────────────────────────┘
+└──────────────┴──────────────────────────────  ───┘
 ```
 
 1. **Barra lateral izquierda** — Lista de gráficas añadidas, acceso a Notas y Configuración.
@@ -83,8 +84,11 @@ La ventana se divide en tres zonas principales:
 | Extensiones               | Formato detectado | Descripción                                        |
 |---------------------------|-------------------|----------------------------------------------------|
 | `.log`, `.RAW`, `.raw`    | **1553 ICD**      | Logs binarios de bus MIL-STD-1553                  |
-| `.log`, `.csv`            | **COM**           | Logs serie de MobaXterm / comunicación serial      |
+| `.log` (COM14)            | **COM14**         | Logs de medidas Step-Current por celda             |
+| `.log` (COM15)            | **COM15**         | Logs de monitorización BMS (SOH, balanceo, Q, recalibración) |
 | `.csv`, `.txt`, `.xls`    | **CSV**           | Archivos CSV genéricos de instrumentación          |
+
+> **Detección automática COM14/COM15:** La aplicación identifica el subtipo inspeccionando las líneas del log. Los archivos COM15 habilitan la pestaña de **Análisis BMS**.
 
 El filtro del diálogo de archivos acepta: `*.log *.csv *.txt *.RAW *.raw *.XLS *.xls` y también *"Todos los archivos (*)"*.
 
@@ -224,6 +228,206 @@ Permite seleccionar columnas de datos para graficar:
   - **Ninguno** — Deseleccionar todas
   - **Graficar** — Generar la gráfica con las columnas seleccionadas
   - **Limpiar** — Limpiar la gráfica actual
+
+---
+
+## Análisis BMS (COM15)
+
+Cuando se carga un archivo **COM15**, el panel muestra tres pestañas: **Dashboard**, **Análisis COM15** y **Gráficas**. Esta sección describe el flujo completo de trabajo con datos BMS.
+
+---
+
+### 8.1 Dashboard BMS
+
+El Dashboard es el punto de entrada para ingestar los logs en la base de datos SQLite interna.
+
+#### Selección de carpeta y logs
+
+1. Pulsar **"Seleccionar carpeta de logs"** → explorador de carpetas.
+2. La aplicación escanea la carpeta buscando archivos `.log` compatibles con COM15.
+3. Se muestra un diálogo con la lista de candidatos encontrados, indicando para cada uno si ya fue procesado anteriormente.
+4. Marcar los logs deseados y pulsar **"Parsear seleccionados"** → los datos se insertan en la base de datos.
+5. El panel muestra el progreso línea a línea y, al terminar, el total de filas insertadas por tabla.
+
+> Una vez procesados los logs, la pestaña **Análisis COM15** se activa automáticamente con los datos disponibles.
+
+#### Tarjetas de resumen (Dashboard)
+
+El Dashboard muestra tarjetas con los valores más recientes de la batería:
+
+| Tarjeta           | Contenido                                         |
+|-------------------|---------------------------------------------------|
+| SOH_R Batería     | Último SOH de Resistencia de toda la batería (%)  |
+| SOH_C Batería     | Último SOH de Coulombios de toda la batería (%)   |
+| Registros totales | Número total de filas en la tabla `soh`           |
+| Logs procesados   | Número de archivos COM15 ya ingestados            |
+
+#### Gráficas de resumen del Dashboard
+
+| Gráfica                   | Descripción                                                   |
+|---------------------------|---------------------------------------------------------------|
+| SOH R y SOH C (batería)   | Evolución temporal de SOH_R (rojo) y SOH_C (azul) global     |
+| Impedancia R+R0 (1-8)     | Tendencia de la impedancia total del primer grupo de celdas   |
+
+Estas gráficas usan el componente reutilizable **LineChartCanvas** con eje X configurable (tiempo/ciclos).
+
+---
+
+### 8.2 Análisis COM15 — Panel principal
+
+El panel de análisis está organizado en **7 familias de gráficas**. Seleccionar una familia en la barra superior carga automáticamente los datos y ajusta los controles disponibles.
+
+#### Barra de familias
+
+```
+[ F1 SOH R y SOH C ]  [ F2 Impedancia R+R0 ]  [ F3 EOC/EOD Voltaje ]  [ F4 SOC EOC/EOD ]
+[ F5 Balanceo C2C/P2C ]  [ F6 SOH Bateria ]  [ F7 Q SRAM/Recal ]
+```
+
+La familia activa se resalta con el color de acento. Al cambiar de familia:
+- Se aplica automáticamente la sub-vista correcta.
+- El selector **Tiempo / Ciclos** se oculta si la familia no lo requiere (ej. F5 Balanceo).
+- El selector de **Grupo de celdas** se oculta si la familia trabaja sobre la batería completa (ej. F6).
+
+#### Controles de contexto
+
+| Control              | Valores              | Aplica a                         |
+|----------------------|----------------------|----------------------------------|
+| **Tiempo / Ciclos**  | Tiempo · Ciclos      | F1, F2, F3, F4, F6, F7           |
+| **Grupo de celdas**  | 1-8 · 9-16 · 17-24   | F1, F2, F3, F4, F5, F7           |
+
+> Cambiar el grupo recarga los datos del grupo seleccionado desde la base de datos.
+
+#### Indicador SOH batería
+
+En la cabecera del panel (familias F1 y F6) aparece el texto con el último valor registrado:
+```
+SOH batería: R=92.45%  C=88.10%
+```
+
+---
+
+### 8.3 Descripción de cada familia
+
+#### F1 — SOH R y SOH C por celda
+
+Muestra la evolución del State of Health por celda para el grupo seleccionado.
+
+- **Gráfica SOH_R (%):** Scatter de SOH de Resistencia por celda + línea de tendencia roja global.
+- **Gráfica SOH_C (%):** Scatter de SOH de Coulombios por celda + línea de tendencia roja global.
+- Cada celda del grupo se representa en un color distinto (hasta 8 colores cíclicos).
+- El eje X puede ser timestamp absoluto o índice de ciclo.
+
+#### F2 — Impedancia R+R0
+
+Desglosa la impedancia interna de cada celda del grupo.
+
+- **Gráfica R0 filtrada (mΩ):** Resistencia inicial por celda + trend.
+- **Gráfica R filtrada (mΩ):** Resistencia incremental por celda + trend.
+- **Gráfica R+R0 filtrada (mΩ):** Impedancia total por celda + trend.
+- Rango Y típico: 90–125 mΩ (se ajusta automáticamente a los datos reales).
+
+#### F3 — EOC/EOD Voltaje
+
+Visualiza los eventos de fin de carga (EOC) y fin de descarga (EOD) detectados por el BMS.
+
+- **Gráfica Tensión (mV):** Voltaje de celda en cada evento EOC (verde) y EOD (rojo) + líneas de tendencia.
+- **Gráfica SOC (%):** SOC en el momento del evento EOC/EOD + tendencias.
+- El contador de eventos `EOC (N) / EOD (N)` aparece en la leyenda de cada gráfica.
+- Detección: transición de corriente coulómbica + → – para EOC; – → + para EOD.
+
+#### F4 — SOC EOC/EOD
+
+Correlación entre SOC y ciclos de carga/descarga.
+
+- **Gráfica SOC Inicial / Final (%):** Scatter de SOC_inicial (sólido) y SOC_final (semitransparente) por celda. Marcadores superpuestos de eventos EOC (verde) y EOD (rojo).
+- **Gráfica Q filtrada (C):** Capacidad Q filtrada por celda + tendencia global.
+
+#### F5 — Balanceo C2C / P2C
+
+Histogramas de operaciones de balanceo sobre las 24 celdas.
+
+- **Histograma C2C:** Barras azules = celdas inyectadas; barras rojas = celdas que absorbieron (sinked). El grupo activo se resalta con mayor opacidad.
+- **Histograma P2C:** Barras verdes con el conteo de inyecciones Pack-to-Cell por celda.
+- **Fila de totales:** Muestra los acumulados para el grupo y para las 24 celdas:
+  ```
+  C2C Inj 1-8: 245  |  Total: 718     C2C Sink 1-8: 198  |  Total: 657     P2C Inj 1-8: 34  |  Total: 91
+  ```
+- No usa eje de tiempo; el selector Tiempo/Ciclos está oculto.
+
+#### F6 — SOH Batería (global)
+
+Vista de la salud de toda la batería en una sola gráfica.
+
+- **Gráfica dual SOH_R + SOH_C:** Línea roja = SOH_R; línea azul = SOH_C. Rango Y fijo 35–100%. Líneas de tendencia de regresión lineal para cada serie.
+- Leyenda con el último valor de cada indicador:
+  ```
+  ● SOH_R (92.1%)   ● SOH_C (88.4%)
+  ```
+- No usa selector de grupo (trabaja sobre toda la batería).
+
+#### F7 — Q SRAM y Recalibración
+
+Análisis de la capacidad almacenada en SRAM y eventos de recalibración.
+
+- **Gráfica Q SRAM (C):** Scatter de Q filtrada por celda. Se superponen **marcas verticales en ámbar** en las posiciones temporales de cada evento de recalibración. Tendencia global en rojo.
+- **Gráfica V celda en recalibración (mV):** Scatter del voltaje medido en cada evento de recalibración por celda + tendencia global.
+
+---
+
+### 8.4 Exportación de datos BMS
+
+#### Exportar familia
+
+El botón **"Exportar familia"** (en la fila de exportación) escribe a CSV únicamente las tablas relevantes para la familia activa:
+
+| Familia | Tablas exportadas                          |
+|---------|--------------------------------------------|
+| F1      | `soh`, `cell_params`                       |
+| F2      | `cell_params`                              |
+| F3      | `soh`                                      |
+| F4      | `soh`, `q_sram`                            |
+| F5      | `balance_c2c`, `balance_p2c`               |
+| F6      | `cell_params`                              |
+| F7      | `soh`, `q_sram`, `recalibration`           |
+
+Los archivos se guardan en `CSV_tables/<tabla>.csv` dentro de la carpeta del log.
+
+Al finalizar, la barra de estado muestra:
+```
+✓ F5 Balanceo C2C/P2C → 2 tablas, 1453 filas
+```
+
+#### Exportar tabla individual
+
+Junto al botón "Exportar familia" hay botones individuales para cada tabla disponible:
+`cell_params` · `soh` · `balance_c2c` · `balance_p2c` · `recalibration` · `q_sram`
+
+#### Formato de los CSV exportados
+
+| Parámetro     | Valor                |
+|---------------|----------------------|
+| Separador     | `;` (punto y coma)   |
+| Decimal       | `,` (coma)           |
+| Codificación  | UTF-8                |
+| Cabecera      | Nombres de columna en la primera fila |
+
+---
+
+### 8.5 Tablas de la base de datos BMS
+
+Todos los datos parseados se almacenan en una base de datos SQLite local (`bms_data.db`) generada junto a la carpeta de logs.
+
+| Tabla            | Contenido                                                       |
+|------------------|-----------------------------------------------------------------|
+| `reports`        | Registro de logs COM15 ya procesados (evita duplicados)         |
+| `cell_params`    | Parámetros eléctricos por celda: R0, R, C, SOH_R, RBOL        |
+| `soh`            | Instantáneas de SOH: SOH_R, SOH_C, Q, SOC, V0                 |
+| `balance_c2c`    | Eventos Cell-to-Cell: celda inyectada, celda absorbente, voltajes, I_pack |
+| `balance_p2c`    | Eventos Pack-to-Cell: celda inyectada, voltaje, I_pack         |
+| `recalibration`  | Eventos de recalibración: V_cell, Vt_estim, SOC inicial/recalibrado |
+| `q_sram`         | Escrituras de Q en SRAM por celda                              |
+| `step_current`   | Medidas Step-Current de COM14 (I-V por celda)                  |
 
 ---
 
@@ -582,14 +786,19 @@ Todos los ajustes se guardan automáticamente en `data/settings.json` y se manti
 
 ## Resolución de Problemas
 
-| Problema                             | Solución                                                     |
-|--------------------------------------|--------------------------------------------------------------|
-| No aparecen archivos en el diálogo   | Verificar que los archivos estén en la carpeta `logs/`       |
-| La gráfica no carga                  | Comprobar que el formato del archivo sea compatible           |
-| "Máximo 4 gráficas seleccionadas"    | Deseleccionar una gráfica antes de añadir otra               |
-| El timeline no se activa             | Usar Alt+Clic o AltGr+Clic (no clic simple)                 |
-| Los datos no se actualizan           | Usar "Recargar datos" desde el menú contextual               |
+| Problema                                        | Solución                                                                      |
+|-------------------------------------------------|-------------------------------------------------------------------------------|
+| No aparecen archivos en el diálogo              | Verificar que los archivos estén en la carpeta `logs/`                        |
+| La gráfica no carga                             | Comprobar que el formato del archivo sea compatible                            |
+| "Máximo 4 gráficas seleccionadas"               | Deseleccionar una gráfica antes de añadir otra                                |
+| El timeline no se activa                        | Usar Alt+Clic o AltGr+Clic (no clic simple)                                  |
+| Los datos no se actualizan                      | Usar "Recargar datos" desde el menú contextual                                |
+| La pestaña Análisis COM15 está gris             | Es necesario parsear al menos un log COM15 desde el Dashboard BMS             |
+| "Sin datos" en una familia de gráficas          | El log procesado no contiene ese tipo de evento; verificar que sea COM15      |
+| El log aparece como "ya procesado" pero sin datos | Borrar la base de datos `bms_data.db` y volver a parsear                   |
+| CSV exportado con comas en lugar de puntos      | Comportamiento esperado: el formato usa separador `;` y decimal `,` (europeo) |
+| Q SRAM muestra marcas ámbar vacías              | No hay eventos de recalibración en el rango de celdas seleccionado            |
 
 ---
 
-*Manual generado para GRAPS_LOGS_BMS v1.0*
+*Manual generado para GRAPS_LOGS_BMS v1.1 — Incluye módulo de Análisis BMS (COM15)*
