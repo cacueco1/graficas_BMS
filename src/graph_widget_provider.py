@@ -656,7 +656,8 @@ def _render_series_plot(series_payload: dict,
                         show_legend: bool = True,
                         legend_pos: str = "tl",
                         draw_mode: str = "auto",
-                        gap_threshold: float = 0.0):
+                        gap_threshold: float = 0.0,
+                        periods: list | None = None):
     """Render generic series payload to QPixmap using pyqtgraph.
 
     Payload format:
@@ -805,6 +806,33 @@ def _render_series_plot(series_payload: dict,
             )
             pw.addItem(line)
 
+    # ── Franja overlays (analysis periods) ──
+    # Dibuja cada franja como banda vertical semitransparente cyan para que el
+    # usuario vea los intervalos seleccionados, aun cuando los puntos quedan
+    # aislados por el filtro temporal.
+    if periods and time_axis:
+        try:
+            band_pen = pg.mkPen(color=(34, 211, 238, 90), width=1)
+            band_brush = pg.mkBrush(color=(34, 211, 238, 38))
+            for (px0, px1) in periods:
+                try:
+                    a = float(px0); b = float(px1)
+                    if not np.isfinite(a) or not np.isfinite(b) or b <= a:
+                        continue
+                except Exception:
+                    continue
+                lr = pg.LinearRegionItem(
+                    values=(a, b),
+                    orientation="vertical",
+                    brush=band_brush,
+                    pen=band_pen,
+                    movable=False,
+                )
+                lr.setZValue(-50)
+                pw.addItem(lr)
+        except Exception:
+            pass
+
     if xmin is not None and xmax is not None:
         pw.setXRange(xmin, xmax, padding=0)
     if ymin is not None and ymax is not None:
@@ -833,10 +861,11 @@ def _render_series_plot(series_payload: dict,
 class BmsGraphImageProvider(QQuickImageProvider):
     """QML image provider for BMS pyqtgraph renders backed by in-memory series data."""
 
-    def __init__(self, data_store: dict, margins_store: dict):
+    def __init__(self, data_store: dict, margins_store: dict, periods_store: dict | None = None):
         super().__init__(QQuickImageProvider.Pixmap)
         self._data_store = data_store
         self._margins_store = margins_store
+        self._periods_store = periods_store if periods_store is not None else {}
 
     def requestPixmap(self, id_str: str, size: QSize, requestedSize: QSize):
         parts = id_str.split("/")
@@ -884,6 +913,7 @@ class BmsGraphImageProvider(QQuickImageProvider):
                 h = max(300, int(w * 0.625))
 
         payload = self._data_store.get(key, {"series": []})
+        periods = self._periods_store.get(key, []) if time_axis else []
         try:
             pixmap, margins = _render_series_plot(
                 payload,
@@ -905,6 +935,7 @@ class BmsGraphImageProvider(QQuickImageProvider):
                 legend_pos=legend_pos,
                 draw_mode=draw_mode,
                 gap_threshold=gap_threshold,
+                periods=periods,
             )
             self._margins_store[key] = margins
             return pixmap
@@ -920,9 +951,36 @@ class BmsGraphProvider(QObject):
         super().__init__(parent)
         self._data_store: dict[str, dict] = {}
         self._margins_store: dict[str, dict] = {}
+        # Per-chart franjas (analysis periods) used to draw colored background
+        # bands on top of pyqtgraph plots. Each entry: list[(xmin_s, xmax_s)]
+        # already converted to seconds-since-epoch (floats).
+        self._periods_store: dict[str, list[tuple[float, float]]] = {}
 
     def createImageProvider(self) -> BmsGraphImageProvider:
-        return BmsGraphImageProvider(self._data_store, self._margins_store)
+        return BmsGraphImageProvider(
+            self._data_store, self._margins_store, self._periods_store
+        )
+
+    @Slot(str, str)
+    def setAnalysisPeriods(self, key: str, periods_json: str) -> None:
+        """Store franjas (start/end as 'YYYY-MM-DD HH:MM:SS' strings) for a chart key.
+        Converted to floats (seconds since epoch) for fast plotting overlay."""
+        if not key:
+            return
+        try:
+            from datetime import datetime
+            raw = json.loads(periods_json) if periods_json else []
+            out: list[tuple[float, float]] = []
+            for p in raw or []:
+                try:
+                    s = datetime.strptime(p["start"], "%Y-%m-%d %H:%M:%S")
+                    e = datetime.strptime(p["end"], "%Y-%m-%d %H:%M:%S")
+                    out.append((s.timestamp(), e.timestamp()))
+                except Exception:
+                    continue
+            self._periods_store[key] = out
+        except Exception:
+            self._periods_store[key] = []
 
     @Slot(str, str, result=bool)
     def setGraphData(self, key: str, payload_json: str) -> bool:

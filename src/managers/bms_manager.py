@@ -9,7 +9,7 @@ import re
 import sqlite3
 import shutil
 from datetime import datetime
-from PySide6.QtCore import QObject, Signal, Slot
+from PySide6.QtCore import QObject, Signal, Slot, QSettings
 
 
 _SCHEMA_SQL = """
@@ -17,7 +17,10 @@ CREATE TABLE IF NOT EXISTS reports (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT UNIQUE NOT NULL,
     com_type TEXT NOT NULL,
-    processed_at TEXT NOT NULL
+    processed_at TEXT NOT NULL,
+    t_start TEXT,
+    t_end TEXT,
+    sample_count INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS balance_c2c (
@@ -158,6 +161,10 @@ class BmsManager(QObject):
     parseProgress = Signal(str)       # status message
     parseFinished = Signal(int, str)  # rows_inserted, error
     dbChanged = Signal()
+    # Long-running prep progress (openDatabase migration + backfill).
+    # message: human-readable status, percent: 0..100 (-1 = indeterminate)
+    loadingProgress = Signal(str, float)
+    loadingFinished = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -169,19 +176,50 @@ class BmsManager(QObject):
     @Slot(str)
     def openDatabase(self, db_path: str):
         """Open or create BMS database at the given path."""
+        from PySide6.QtCore import QCoreApplication
+        self._emit_progress("Cerrando base anterior…", 2.0)
         self.closeDatabase()
         self._db_path = db_path
         os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
+        self._emit_progress("Abriendo bms_data.db…", 6.0)
         self._conn = sqlite3.connect(db_path)
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA foreign_keys=ON")
+        self._emit_progress("Aplicando esquema…", 12.0)
         self._conn.executescript(_SCHEMA_SQL)
         # Migration: add filtered_soh_c_pct for databases created before this column existed
         try:
             self._conn.execute("ALTER TABLE cell_params ADD COLUMN filtered_soh_c_pct REAL")
         except Exception:
             pass
+        # Migration: add per-report time range + sample count (legacy DBs)
+        for col, ctype in (("t_start", "TEXT"),
+                           ("t_end", "TEXT"),
+                           ("sample_count", "INTEGER")):
+            try:
+                self._conn.execute(
+                    f"ALTER TABLE reports ADD COLUMN {col} {ctype}")
+            except Exception:
+                pass
         self._conn.commit()
+        self._emit_progress("Comprobando rangos temporales…", 18.0)
+        # Backfill missing time ranges for legacy reports
+        try:
+            self._backfill_report_ranges()
+        except Exception:
+            pass
+        self._emit_progress("Base de datos lista", 100.0)
+        self.loadingFinished.emit()
+        QCoreApplication.processEvents()
+
+    def _emit_progress(self, message: str, percent: float):
+        """Emit progress and let the GUI thread repaint between steps."""
+        try:
+            from PySide6.QtCore import QCoreApplication
+            self.loadingProgress.emit(message, float(percent))
+            QCoreApplication.processEvents()
+        except Exception:
+            pass
 
     @Slot()
     def closeDatabase(self):
@@ -202,6 +240,349 @@ class BmsManager(QObject):
     @Slot(result=str)
     def dbPath(self) -> str:
         return self._db_path
+
+    # ── Recently used folder (persistent via QSettings) ────────────────
+
+    def _settings(self) -> QSettings:
+        return QSettings("GRAPS_LOGS_BMS", "graficas")
+
+    @Slot(result=str)
+    def lastFolder(self) -> str:
+        """Return the last folder analysed in COM15 standalone mode, or ''."""
+        try:
+            val = self._settings().value("bms/last_folder", "")
+            return str(val) if val else ""
+        except Exception:
+            return ""
+
+    @Slot(str)
+    def setLastFolder(self, folder_path: str):
+        """Persist the last folder used for COM15 standalone analysis."""
+        try:
+            normalized = (folder_path or "").replace("\\", "/")
+            self._settings().setValue("bms/last_folder", normalized)
+        except Exception:
+            pass
+
+    @Slot(str, result="QVariantMap")
+    def inspectFolderDb(self, folder_path: str):
+        """Inspect a folder for ``bms_data.db`` without opening it persistently.
+
+        Returns metadata used by the standalone entry popup:
+            {
+              folder, db_path, db_exists,
+              reports_count, com14_count, com15_count, external_count,
+              last_processed,
+              candidate_logs, candidates_unprocessed,
+              error
+            }
+        """
+        info = {
+            "folder": (folder_path or "").replace("\\", "/"),
+            "db_path": "",
+            "db_exists": False,
+            "reports_count": 0,
+            "com14_count": 0,
+            "com15_count": 0,
+            "external_count": 0,
+            "last_processed": "",
+            "candidate_logs": 0,
+            "candidates_unprocessed": 0,
+            "error": "",
+        }
+        if not folder_path or not os.path.isdir(folder_path):
+            info["error"] = "folder_not_found"
+            return info
+
+        db_path = os.path.join(folder_path, "bms_data.db").replace("\\", "/")
+        info["db_path"] = db_path
+        info["db_exists"] = os.path.isfile(db_path)
+
+        if info["db_exists"]:
+            try:
+                conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+                tables = {r[0] for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'")}
+                if "reports" in tables:
+                    cur = conn.execute(
+                        "SELECT com_type, COUNT(*), MAX(processed_at) "
+                        "FROM reports GROUP BY com_type")
+                    last = ""
+                    for com_type, count, max_ts in cur.fetchall():
+                        if com_type == "com14":
+                            info["com14_count"] = int(count or 0)
+                        elif com_type == "com15":
+                            info["com15_count"] = int(count or 0)
+                        elif com_type == "external":
+                            info["external_count"] = int(count or 0)
+                        info["reports_count"] += int(count or 0)
+                        if max_ts and max_ts > last:
+                            last = max_ts
+                    info["last_processed"] = last
+                conn.close()
+            except Exception as e:
+                info["error"] = str(e)
+
+        # Count candidate logs in folder (cheap: filename + extension only).
+        try:
+            exts = (".log", ".txt", ".raw")
+            unprocessed = 0
+            total = 0
+            processed_names = set()
+            if info["db_exists"] and not info["error"]:
+                try:
+                    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+                    processed_names = {r[0] for r in conn.execute(
+                        "SELECT name FROM reports")}
+                    conn.close()
+                except Exception:
+                    processed_names = set()
+            for name in os.listdir(folder_path):
+                lower = name.lower()
+                if not lower.endswith(exts):
+                    continue
+                if "com14" not in lower and "com15" not in lower:
+                    continue
+                total += 1
+                if name not in processed_names:
+                    unprocessed += 1
+            info["candidate_logs"] = total
+            info["candidates_unprocessed"] = unprocessed
+        except Exception:
+            pass
+
+        return info
+
+    # ── Report listing & per-signal queries (Phase 2) ─────────────────
+
+    @Slot(result="QVariantList")
+    def listReports(self):
+        """Return all reports in the open DB ordered by t_start (or processed_at).
+
+        Each item: {id, name, com_type, processed_at, t_start, t_end,
+                    sample_count, has_range}
+        """
+        if not self._conn:
+            return []
+        out = []
+        try:
+            cur = self._conn.execute(
+                "SELECT id, name, com_type, processed_at, "
+                "t_start, t_end, sample_count "
+                "FROM reports "
+                "ORDER BY COALESCE(t_start, processed_at), id"
+            )
+            for rid, name, com_type, processed_at, t_start, t_end, samples in cur.fetchall():
+                out.append({
+                    "id": int(rid),
+                    "name": name or "",
+                    "com_type": com_type or "",
+                    "processed_at": processed_at or "",
+                    "t_start": t_start or "",
+                    "t_end": t_end or "",
+                    "sample_count": int(samples or 0),
+                    "has_range": bool(t_start and t_end),
+                })
+        except Exception:
+            return []
+        return out
+
+    # Mapping from public signal_key → (table, value_columns, requires_cell)
+    # value_columns is a list of (alias, sql_expr)
+    _SIGNAL_DEFS = {
+        # Battery-level SOH (no cell filter)
+        "soh_r_battery": ("cell_params",
+                          [("soh_r", "battery_soh_r_pct")], False),
+        "soh_c_battery": ("cell_params",
+                          [("soh_c", "battery_soh_c_pct")], False),
+        # Per-cell filtered values (need cell filter)
+        "filt_soh_r":    ("cell_params",
+                          [("soh_r", "filtered_soh_r_pct")], True),
+        "filt_soh_c":    ("cell_params",
+                          [("soh_c", "filtered_soh_c_pct")], True),
+        "filt_r0":       ("cell_params",
+                          [("r0", "filtered_r0_mohm")], True),
+        "filt_r":        ("cell_params",
+                          [("r", "filtered_r_mohm")], True),
+        "filt_c":        ("cell_params",
+                          [("c", "filtered_c_mf")], True),
+        # Recalibration
+        "recal_v_cell":  ("recalibration",
+                          [("v_cell", "v_cell_mv")], True),
+        "recal_v_estim": ("recalibration",
+                          [("vt_estim", "vt_estim_mv")], True),
+        "recal_soc_init":("recalibration",
+                          [("soc_init", "initial_soc_pct")], True),
+        "recal_soc_new": ("recalibration",
+                          [("soc_recal", "recalibrated_soc_pct")], True),
+        # SOH cycles
+        "soh_q_filtered":("soh", [("q_filt", "filtered_q_c")], True),
+        "soh_q_raw":     ("soh", [("q_raw", "calc_raw_q_c")], True),
+        "soh_voc":       ("soh", [("voc", "calc_voc_mv")], True),
+        # Q on SRAM
+        "q_sram":        ("q_sram", [("q", "q")], True),
+        # Step current (COM14)
+        "step_voltage":  ("step_current", [("v", "voltage_mv")], True),
+        "step_current":  ("step_current", [("i", "current_ma")], True),
+    }
+
+    @Slot(result="QVariantList")
+    def listSignalKeys(self):
+        """Expose the catalog of supported signal keys for the UI to build
+        its checkboxes/presets."""
+        return [
+            {"key": k, "table": v[0],
+             "requires_cell": bool(v[2])}
+            for k, v in self._SIGNAL_DEFS.items()
+        ]
+
+    def _parse_cell_filter(self, cell_filter: str):
+        """Translate a textual cell selector into a list of cell IDs.
+
+        Accepted forms (case-insensitive):
+          - ""          → all cells (no filter)
+          - "all"       → all cells
+          - "1-8" / "9-16" / "17-24"  → inclusive range
+          - "1,5,10"    → explicit list
+          - "1"         → single cell
+        Returns ``None`` for "no filter" or a list of ints otherwise.
+        """
+        if not cell_filter:
+            return None
+        s = str(cell_filter).strip().lower()
+        if not s or s == "all":
+            return None
+        if "-" in s:
+            try:
+                lo, hi = s.split("-", 1)
+                return list(range(int(lo), int(hi) + 1))
+            except ValueError:
+                return None
+        out = []
+        for token in s.split(","):
+            token = token.strip()
+            if not token:
+                continue
+            try:
+                out.append(int(token))
+            except ValueError:
+                continue
+        return out or None
+
+    @Slot(str, str, str, result="QVariantMap")
+    def queryComSignal(self, signal_key: str, report_ids_json: str = "",
+                        cell_filter: str = ""):
+        """Generic per-signal time-series query, restricted to a list of
+        report ids and optionally a cell selection.
+
+        Args:
+          signal_key: one of ``_SIGNAL_DEFS`` keys (see ``listSignalKeys``).
+          report_ids_json: JSON-encoded list of integer report ids. ``""`` or
+              ``"[]"`` means "all reports".
+          cell_filter: see ``_parse_cell_filter``.
+
+        Returns dict::
+            {
+              "signal": signal_key,
+              "table": <source table>,
+              "series": [
+                {"cell_id": int, "t": ["YYYY-MM-DD HH:MM:SS", ...],
+                 "values": {alias: [float, ...]}, "report_ids": [int, ...]}
+              ],
+              "reports": [{"id": int, "t_start": str, "t_end": str}, ...],
+              "error": str
+            }
+        """
+        import json
+        result = {"signal": signal_key, "table": "", "series": [],
+                   "reports": [], "error": ""}
+        if not self._conn:
+            result["error"] = "Database not open"
+            return result
+        spec = self._SIGNAL_DEFS.get(signal_key)
+        if not spec:
+            result["error"] = f"unknown signal '{signal_key}'"
+            return result
+        table, columns, requires_cell = spec
+        result["table"] = table
+
+        # Parse report ids
+        report_ids = []
+        try:
+            if report_ids_json:
+                report_ids = [int(x) for x in json.loads(report_ids_json) or []]
+        except Exception:
+            result["error"] = "invalid report_ids_json"
+            return result
+
+        cells = self._parse_cell_filter(cell_filter)
+
+        # Build SQL
+        col_exprs = ", ".join(expr for _, expr in columns)
+        select = (f"SELECT report_id, cell_id, date, hour, {col_exprs} "
+                  if requires_cell
+                  else f"SELECT report_id, NULL AS cell_id, date, hour, {col_exprs} ")
+        sql = select + f"FROM {table} WHERE 1=1"
+        args = []
+        if report_ids:
+            placeholders = ",".join("?" for _ in report_ids)
+            sql += f" AND report_id IN ({placeholders})"
+            args.extend(report_ids)
+        if requires_cell and cells is not None:
+            placeholders = ",".join("?" for _ in cells)
+            sql += f" AND cell_id IN ({placeholders})"
+            args.extend(cells)
+        sql += " ORDER BY date, hour, report_id"
+        if requires_cell:
+            sql += ", cell_id"
+
+        try:
+            rows = self._conn.execute(sql, args).fetchall()
+        except Exception as e:
+            result["error"] = str(e)
+            return result
+
+        # Group by cell_id
+        groups = {}
+        for row in rows:
+            rid, cid, date, hour, *vals = row
+            ts = f"{date or ''} {hour or ''}".strip()
+            cid_key = int(cid) if cid is not None else 0
+            g = groups.setdefault(cid_key, {
+                "cell_id": cid_key,
+                "t": [],
+                "values": {alias: [] for alias, _ in columns},
+                "report_ids": [],
+            })
+            g["t"].append(ts)
+            g["report_ids"].append(int(rid))
+            for (alias, _), v in zip(columns, vals):
+                g["values"][alias].append(
+                    float(v) if v is not None else float("nan"))
+
+        result["series"] = [groups[k] for k in sorted(groups.keys())]
+
+        # Report metadata for the requested ids
+        if report_ids:
+            placeholders = ",".join("?" for _ in report_ids)
+            try:
+                meta_rows = self._conn.execute(
+                    "SELECT id, name, com_type, t_start, t_end, sample_count "
+                    f"FROM reports WHERE id IN ({placeholders}) "
+                    "ORDER BY COALESCE(t_start, processed_at)",
+                    report_ids,
+                ).fetchall()
+                result["reports"] = [
+                    {"id": int(r[0]), "name": r[1] or "",
+                     "com_type": r[2] or "",
+                     "t_start": r[3] or "", "t_end": r[4] or "",
+                     "sample_count": int(r[5] or 0)}
+                    for r in meta_rows
+                ]
+            except Exception:
+                pass
+
+        return result
 
     # ── External DB detection / import ─────────────────────────────────
 
@@ -431,6 +812,11 @@ class BmsManager(QObject):
                     imported[dest_table] = f"ERR: {e}"
 
             self._conn.commit()
+            # Persist time range for the synthetic external report
+            if report_id:
+                t_start, t_end, _ = self._compute_report_range_from_tables(
+                    report_id, "external")
+                self._update_report_range(report_id, t_start, t_end, total)
         finally:
             src.close()
 
@@ -484,13 +870,114 @@ class BmsManager(QObject):
         )
         return cur.fetchone() is not None
 
-    def _insert_report(self, name: str, com_type: str) -> int:
+    def _insert_report(self, name: str, com_type: str,
+                        t_start: str = "", t_end: str = "",
+                        sample_count: int = 0) -> int:
         cur = self._conn.execute(
-            "INSERT INTO reports (name, com_type, processed_at) VALUES (?, ?, ?)",
-            (name, com_type, datetime.now().isoformat()),
+            "INSERT INTO reports (name, com_type, processed_at, "
+            "t_start, t_end, sample_count) VALUES (?, ?, ?, ?, ?, ?)",
+            (name, com_type, datetime.now().isoformat(),
+             t_start or None, t_end or None,
+             int(sample_count) if sample_count else None),
         )
         self._conn.commit()
         return cur.lastrowid
+
+    def _update_report_range(self, report_id: int, t_start: str = "",
+                              t_end: str = "", sample_count: int = 0):
+        """Patch a report row with time range + sample count (best effort)."""
+        if not self._conn or not report_id:
+            return
+        try:
+            self._conn.execute(
+                "UPDATE reports SET t_start = COALESCE(?, t_start), "
+                "t_end = COALESCE(?, t_end), "
+                "sample_count = COALESCE(?, sample_count) "
+                "WHERE id = ?",
+                (t_start or None, t_end or None,
+                 int(sample_count) if sample_count else None, report_id),
+            )
+            self._conn.commit()
+        except Exception:
+            pass
+
+    # Tables (and column names) that carry per-row date/hour for each com_type
+    _REPORT_RANGE_TABLES = {
+        "com14": [("step_current", "date", "hour"),
+                  ("system_states", "date", "hour")],
+        "com15": [("cell_params", "date", "hour"),
+                  ("balance_c2c", "date", "hour"),
+                  ("balance_p2c", "date", "hour"),
+                  ("recalibration", "date", "hour"),
+                  ("soh", "date", "hour"),
+                  ("q_sram", "date", "hour")],
+        "external": [("cell_params", "date", "hour"),
+                     ("balance_c2c", "date", "hour"),
+                     ("balance_p2c", "date", "hour"),
+                     ("recalibration", "date", "hour"),
+                     ("soh", "date", "hour"),
+                     ("q_sram", "date", "hour"),
+                     ("step_current", "date", "hour")],
+    }
+
+    def _compute_report_range_from_tables(self, report_id: int, com_type: str):
+        """Aggregate min/max (date||' '||hour) and total row count for a report
+        across all tables that store its data. Used for legacy backfill and
+        for foreign-DB imports."""
+        if not self._conn:
+            return "", "", 0
+        tables = self._REPORT_RANGE_TABLES.get(com_type, [])
+        t_start = ""
+        t_end = ""
+        total = 0
+        for table, dcol, hcol in tables:
+            try:
+                row = self._conn.execute(
+                    f"SELECT MIN({dcol} || ' ' || {hcol}), "
+                    f"MAX({dcol} || ' ' || {hcol}), COUNT(*) "
+                    f"FROM {table} WHERE report_id = ?",
+                    (report_id,),
+                ).fetchone()
+                if not row:
+                    continue
+                mn, mx, cnt = row
+                if cnt:
+                    total += int(cnt)
+                if mn and (not t_start or mn < t_start):
+                    t_start = mn
+                if mx and (not t_end or mx > t_end):
+                    t_end = mx
+            except Exception:
+                continue
+        return t_start, t_end, total
+
+    def _backfill_report_ranges(self):
+        """Populate t_start / t_end / sample_count for any legacy reports row
+        whose values are still NULL. Called once at openDatabase()."""
+        if not self._conn:
+            return
+        rows = self._conn.execute(
+            "SELECT id, com_type FROM reports "
+            "WHERE t_start IS NULL OR t_end IS NULL OR sample_count IS NULL"
+        ).fetchall()
+        n = len(rows)
+        if n == 0:
+            return
+        # Reserve the 20%..95% slice of the loading bar for backfill progress
+        BASE = 20.0
+        SPAN = 75.0
+        self._emit_progress(
+            f"Reconstruyendo rango temporal de {n} reports…", BASE)
+        for i, (rid, com_type) in enumerate(rows):
+            t_start, t_end, total = self._compute_report_range_from_tables(
+                rid, com_type or "")
+            if t_start or t_end or total:
+                self._update_report_range(rid, t_start, t_end, total)
+            if i % 5 == 0 or i == n - 1:
+                pct = BASE + SPAN * (i + 1) / n
+                self._emit_progress(
+                    f"Reconstruyendo report {i + 1}/{n} ({com_type or '?'})",
+                    pct)
 
     # ── COM15 Parsing (monitoring data) ──
 
@@ -532,6 +1019,10 @@ class BmsManager(QObject):
                 i += 1
 
             self._conn.commit()
+            # Persist time range (computed from inserted rows in this report)
+            t_start, t_end, _ = self._compute_report_range_from_tables(
+                report_id, "com15")
+            self._update_report_range(report_id, t_start, t_end, total_rows)
             self.parseProgress.emit(f"COM15: {total_rows} registros insertados")
             self.parseFinished.emit(total_rows, "")
             self.dbChanged.emit()
@@ -605,6 +1096,9 @@ class BmsManager(QObject):
                 self._conn.commit()
 
             total = len(rows) + len(state_rows)
+            t_start, t_end, _ = self._compute_report_range_from_tables(
+                report_id, "com14")
+            self._update_report_range(report_id, t_start, t_end, total)
             self.parseProgress.emit(f"COM14: {len(rows)} step_current + {len(state_rows)} estados")
             self.parseFinished.emit(total, "")
             self.dbChanged.emit()

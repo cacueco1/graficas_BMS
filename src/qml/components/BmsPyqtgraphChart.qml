@@ -262,8 +262,20 @@ Item {
         reload()
     }
 
+    function _syncPeriods() {
+        if (!bmsGraphProvider || !bmsGraphProvider.setAnalysisPeriods) return
+        var p = chart.analysisPeriods || []
+        bmsGraphProvider.setAnalysisPeriods(_safeKey(), JSON.stringify(p))
+    }
+
+    onAnalysisPeriodsChanged: {
+        _syncPeriods()
+        reload()
+    }
+
     Component.onCompleted: {
         _syncData()
+        _syncPeriods()
         _initRange()
         reload()
     }

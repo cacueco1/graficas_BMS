@@ -2761,6 +2761,22 @@ ApplicationWindow {
                     property string selectedLogsSummary: ""
                     property int selectedLogsCount: 0
                     property var pendingForeignDbs: []
+                    // ── Selección de franjas (compartida con tab COM15) ──
+                    property var selectedPeriods: []
+                    property string franjaSource: "reports"  // "reports" | "auto"
+                    // Filtros por tipo de log (afectan a la tabla del dashboard)
+                    property bool showCom14: true
+                    property bool showCom15: true
+
+                    onSelectedPeriodsChanged: {
+                        // Refresh tab COM15 charts when the active franjas change
+                        if (typeof bmsAnalysisContainer !== "undefined"
+                                && bmsAnalysisContainer
+                                && bmsAnalysisContainer.visible
+                                && bmsContainer.dbReady) {
+                            bmsAnalysisContainer.loadSubTab()
+                        }
+                    }
 
                     onVisibleChanged: {
                         if (visible) {
@@ -3348,36 +3364,241 @@ ApplicationWindow {
                                 }
                             }
 
-                            // ── Tabla de periodos de adquisición ──
+                            // ── Tabla de franjas (logs/reports o periodos auto) ──
+                            // selectedPeriods + franjaSource declared on bmsContainer.
                             ListModel { id: periodsModel }
-                            property var selectedPeriods: []
+
+                            function _rebuildSelectedPeriods() {
+                                var sel = []
+                                for (var j = 0; j < periodsModel.count; j++) {
+                                    var it = periodsModel.get(j)
+                                    if (it.checked && it.start && it.end)
+                                        sel.push({start: it.start, end: it.end})
+                                }
+                                bmsContainer.selectedPeriods = sel
+                            }
+
+                            function _durationSecs(startStr, endStr) {
+                                if (!startStr || !endStr) return 0
+                                var s = Date.parse(startStr.replace(" ", "T"))
+                                var e = Date.parse(endStr.replace(" ", "T"))
+                                if (isNaN(s) || isNaN(e)) return 0
+                                return Math.max(0, Math.floor((e - s) / 1000))
+                            }
 
                             function refreshPeriodsTable() {
                                 periodsModel.clear()
-                                var periods = bmsManager.queryAcquisitionPeriods()
-                                for (var i = 0; i < periods.length; i++) {
-                                    periodsModel.append({
-                                        checked: true,
-                                        start: periods[i].start,
-                                        end: periods[i].end,
-                                        n_samples: periods[i].n_samples,
-                                        duration_s: periods[i].duration_s
-                                    })
+                                if (bmsContainer.franjaSource === "auto") {
+                                    var periods = bmsManager.queryAcquisitionPeriods()
+                                    for (var i = 0; i < periods.length; i++) {
+                                        periodsModel.append({
+                                            checked: true,
+                                            label: "Periodo " + (i + 1),
+                                            com_type: "auto",
+                                            start: periods[i].start,
+                                            end: periods[i].end,
+                                            n_samples: periods[i].n_samples,
+                                            duration_s: periods[i].duration_s
+                                        })
+                                    }
+                                } else {
+                                    // Por logs/reports — fuente preferida
+                                    var reports = bmsManager.listReports()
+                                    for (var k = 0; k < reports.length; k++) {
+                                        var r = reports[k]
+                                        var ct = r.com_type || ""
+                                        // Aplica filtros por tipo
+                                        if (ct === "com14" && !bmsContainer.showCom14) continue
+                                        if (ct === "com15" && !bmsContainer.showCom15) continue
+                                        periodsModel.append({
+                                            checked: true,
+                                            label: r.name || ("report #" + r.id),
+                                            com_type: ct,
+                                            start: r.t_start || "",
+                                            end: r.t_end || "",
+                                            n_samples: r.sample_count || 0,
+                                            duration_s: _durationSecs(r.t_start, r.t_end)
+                                        })
+                                    }
                                 }
-                                // Por defecto, todos seleccionados
-                                bmsContainer.selectedPeriods = periods.map(function(p) { return {start: p.start, end: p.end} })
+                                _rebuildSelectedPeriods()
                             }
 
                             // Llamar al refrescar dashboard
                             Connections {
                                 target: bmsContainer
-                                function onDbReadyChanged() { if (bmsContainer.dbReady) refreshPeriodsTable() }
+                                function onDbReadyChanged() { if (bmsContainer.dbReady) bmsCol.refreshPeriodsTable() }
                             }
-                            Component.onCompleted: if (bmsContainer.dbReady) refreshPeriodsTable()
+                            Component.onCompleted: if (bmsContainer.dbReady) bmsCol.refreshPeriodsTable()
+
+                            // ── Source toggle (logs/reports vs auto-detect) ──
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Text {
+                                    text: "Franjas:"; color: colors.text || "#e2e8f0"
+                                    font.pixelSize: 12; font.bold: true
+                                }
+                                Repeater {
+                                    model: [
+                                        { key: "reports", label: "Por logs (reports)" },
+                                        { key: "auto",    label: "Por periodos auto" }
+                                    ]
+                                    Rectangle {
+                                        required property var modelData
+                                        property bool active: bmsContainer.franjaSource === modelData.key
+                                        Layout.preferredHeight: 26
+                                        Layout.preferredWidth: srcLbl.implicitWidth + 24
+                                        radius: 13
+                                        color: active
+                                            ? (colors.accent || "#06b6d4") + "30"
+                                            : (srcMa.containsMouse ? (colors.hover || "#334155") : "transparent")
+                                        border.color: active
+                                            ? (colors.accent || "#06b6d4")
+                                            : (colors.border || "#334155")
+                                        border.width: 1
+                                        Text {
+                                            id: srcLbl
+                                            anchors.centerIn: parent
+                                            text: modelData.label
+                                            color: active
+                                                ? (colors.accent || "#06b6d4")
+                                                : (colors.textSecondary || "#94a3b8")
+                                            font.pixelSize: 11; font.bold: active
+                                        }
+                                        MouseArea {
+                                            id: srcMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                if (bmsContainer.franjaSource !== modelData.key) {
+                                                    bmsContainer.franjaSource = modelData.key
+                                                    bmsCol.refreshPeriodsTable()
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                // ── Type filters (only for "reports" source) ──
+                                Repeater {
+                                    model: [
+                                        { key: "com15", label: "COM15", color: "#06b6d4" },
+                                        { key: "com14", label: "COM14", color: "#a78bfa" }
+                                    ]
+                                    Rectangle {
+                                        required property var modelData
+                                        property bool active: modelData.key === "com15"
+                                            ? bmsContainer.showCom15
+                                            : bmsContainer.showCom14
+                                        visible: bmsContainer.franjaSource === "reports"
+                                        Layout.preferredHeight: 26
+                                        Layout.preferredWidth: typeLbl.implicitWidth + 38
+                                        radius: 13
+                                        color: active
+                                            ? modelData.color + "30"
+                                            : (typeMa.containsMouse ? (colors.hover || "#334155") : "transparent")
+                                        border.color: active
+                                            ? modelData.color
+                                            : (colors.border || "#334155")
+                                        border.width: 1
+                                        Row {
+                                            anchors.centerIn: parent; spacing: 6
+                                            // Visual checkbox
+                                            Rectangle {
+                                                width: 12; height: 12; radius: 2
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                color: active ? modelData.color : "transparent"
+                                                border.color: active ? modelData.color : (colors.textSecondary || "#94a3b8")
+                                                border.width: 1.5
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    visible: active
+                                                    text: "\u2713"  // ✓
+                                                    color: "#ffffff"
+                                                    font.pixelSize: 10; font.bold: true
+                                                }
+                                            }
+                                            Text {
+                                                id: typeLbl
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: modelData.label
+                                                color: active ? modelData.color : (colors.textSecondary || "#94a3b8")
+                                                font.pixelSize: 11; font.bold: active
+                                            }
+                                        }
+                                        MouseArea {
+                                            id: typeMa
+                                            anchors.fill: parent; hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                if (modelData.key === "com15")
+                                                    bmsContainer.showCom15 = !bmsContainer.showCom15
+                                                else
+                                                    bmsContainer.showCom14 = !bmsContainer.showCom14
+                                                // Evita esconder ambos a la vez
+                                                if (!bmsContainer.showCom14 && !bmsContainer.showCom15) {
+                                                    if (modelData.key === "com15") bmsContainer.showCom14 = true
+                                                    else bmsContainer.showCom15 = true
+                                                }
+                                                bmsCol.refreshPeriodsTable()
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                // Quick "Todos / Ninguno"
+                                Rectangle {
+                                    Layout.preferredHeight: 26
+                                    Layout.preferredWidth: 80
+                                    radius: 6
+                                    color: allMa.containsMouse ? (colors.hover || "#334155") : "transparent"
+                                    border.color: colors.border || "#334155"; border.width: 1
+                                    visible: periodsModel.count > 0
+                                    Text {
+                                        anchors.centerIn: parent; text: "Todos"
+                                        color: colors.text || "#e2e8f0"; font.pixelSize: 11
+                                    }
+                                    MouseArea {
+                                        id: allMa
+                                        anchors.fill: parent; hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            for (var i = 0; i < periodsModel.count; i++)
+                                                periodsModel.setProperty(i, "checked", true)
+                                            _rebuildSelectedPeriods()
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    Layout.preferredHeight: 26
+                                    Layout.preferredWidth: 80
+                                    radius: 6
+                                    color: noneMa.containsMouse ? (colors.hover || "#334155") : "transparent"
+                                    border.color: colors.border || "#334155"; border.width: 1
+                                    visible: periodsModel.count > 0
+                                    Text {
+                                        anchors.centerIn: parent; text: "Ninguno"
+                                        color: colors.text || "#e2e8f0"; font.pixelSize: 11
+                                    }
+                                    MouseArea {
+                                        id: noneMa
+                                        anchors.fill: parent; hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            for (var i = 0; i < periodsModel.count; i++)
+                                                periodsModel.setProperty(i, "checked", false)
+                                            _rebuildSelectedPeriods()
+                                        }
+                                    }
+                                }
+                            }
 
                             Rectangle {
                                 Layout.fillWidth: true
-                                height: Math.min(300, 36 + periodsModel.count * 34)
+                                Layout.preferredHeight: Math.min(320, 40 + periodsModel.count * 28)
                                 radius: 8
                                 color: (colors.surface || "#282840") + "80"
                                 border.color: colors.border || "#334155"
@@ -3385,48 +3606,97 @@ ApplicationWindow {
 
                                 ColumnLayout {
                                     anchors.fill: parent; anchors.margins: 8; spacing: 2
+
+                                    // Header row
                                     RowLayout {
                                         Layout.fillWidth: true
                                         spacing: 8
-                                        Text { text: "Periodo"; font.bold: true; color: colors.text || "#e2e8f0"; Layout.preferredWidth: 180 }
+                                        Item { Layout.preferredWidth: 30 }   // checkbox
+                                        Text {
+                                            text: bmsContainer.franjaSource === "reports" ? "Log / Report" : "Periodo"
+                                            font.bold: true; color: colors.text || "#e2e8f0"
+                                            Layout.fillWidth: true
+                                        }
+                                        Text { text: "Tipo"; font.bold: true; color: colors.text || "#e2e8f0"; Layout.preferredWidth: 70 }
                                         Text { text: "Inicio"; font.bold: true; color: colors.text || "#e2e8f0"; Layout.preferredWidth: 140 }
                                         Text { text: "Fin"; font.bold: true; color: colors.text || "#e2e8f0"; Layout.preferredWidth: 140 }
                                         Text { text: "Duración"; font.bold: true; color: colors.text || "#e2e8f0"; Layout.preferredWidth: 90 }
                                         Text { text: "Muestras"; font.bold: true; color: colors.text || "#e2e8f0"; Layout.preferredWidth: 80 }
                                     }
-                                    Repeater {
+
+                                    // Body (scrollable)
+                                    ListView {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        clip: true
+                                        spacing: 0
                                         model: periodsModel
-                                        RowLayout {
-                                            Layout.fillWidth: true
+                                        delegate: RowLayout {
+                                            width: ListView.view ? ListView.view.width : 0
                                             spacing: 8
                                             CheckBox {
+                                                Layout.preferredWidth: 30
                                                 checked: model.checked
                                                 onCheckedChanged: {
                                                     periodsModel.setProperty(index, "checked", checked)
-                                                    // Actualizar lista de seleccionados
                                                     var sel = []
                                                     for (var j = 0; j < periodsModel.count; j++) {
-                                                        if (periodsModel.get(j).checked)
-                                                            sel.push({start: periodsModel.get(j).start, end: periodsModel.get(j).end})
+                                                        var it = periodsModel.get(j)
+                                                        if (it.checked && it.start && it.end)
+                                                            sel.push({start: it.start, end: it.end})
                                                     }
                                                     bmsContainer.selectedPeriods = sel
                                                 }
                                             }
-                                            Text { text: (index+1).toString(); color: colors.text || "#e2e8f0"; Layout.preferredWidth: 40 }
-                                            Text { text: model.start; color: colors.textSecondary || "#94a3b8"; Layout.preferredWidth: 140 }
-                                            Text { text: model.end; color: colors.textSecondary || "#94a3b8"; Layout.preferredWidth: 140 }
+                                            Text {
+                                                text: model.label
+                                                color: colors.text || "#e2e8f0"
+                                                font.pixelSize: 11
+                                                font.family: "Consolas"
+                                                elide: Text.ElideMiddle
+                                                Layout.fillWidth: true
+                                            }
+                                            Rectangle {
+                                                Layout.preferredWidth: 70; Layout.preferredHeight: 18
+                                                radius: 9; visible: model.com_type !== ""
+                                                color: model.com_type === "com15" ? "#06b6d422"
+                                                     : model.com_type === "com14" ? "#10b98122"
+                                                     : "#94a3b822"
+                                                border.color: model.com_type === "com15" ? "#06b6d4"
+                                                            : model.com_type === "com14" ? "#10b981"
+                                                            : "#94a3b8"
+                                                border.width: 1
+                                                Text {
+                                                    anchors.centerIn: parent; text: model.com_type
+                                                    font.pixelSize: 9; font.bold: true
+                                                    color: model.com_type === "com15" ? "#06b6d4"
+                                                         : model.com_type === "com14" ? "#10b981"
+                                                         : "#94a3b8"
+                                                }
+                                            }
+                                            Text { text: model.start; color: colors.textSecondary || "#94a3b8"; font.pixelSize: 11; Layout.preferredWidth: 140 }
+                                            Text { text: model.end; color: colors.textSecondary || "#94a3b8"; font.pixelSize: 11; Layout.preferredWidth: 140 }
                                             Text {
                                                 text: {
                                                     var d = model.duration_s
+                                                    if (!d) return "—"
                                                     var h = Math.floor(d/3600)
                                                     var m = Math.floor((d%3600)/60)
                                                     var s = Math.floor(d%60)
                                                     return h+"h "+m+"m "+s+"s"
                                                 }
-                                                color: colors.textSecondary || "#94a3b8"; Layout.preferredWidth: 90
+                                                color: colors.textSecondary || "#94a3b8"
+                                                font.pixelSize: 11
+                                                Layout.preferredWidth: 90
                                             }
-                                            Text { text: model.n_samples.toString(); color: colors.textSecondary || "#94a3b8"; Layout.preferredWidth: 80 }
+                                            Text {
+                                                text: model.n_samples ? model.n_samples.toString() : "—"
+                                                color: colors.textSecondary || "#94a3b8"
+                                                font.pixelSize: 11
+                                                Layout.preferredWidth: 80
+                                            }
                                         }
+                                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                                     }
                                 }
                             }
@@ -4082,6 +4352,9 @@ ApplicationWindow {
                     property int familyIndex: 0
                     property bool useTime: true      // false = usar índice (ciclos)
                     property string group: "1-8"
+                    // Auto-cut lines on time gaps so franjas seleccionadas se vean separadas.
+                    // 60 s ≈ típico inter-franja; 0 desactiva.
+                    property real timeGapThreshold: 60
                     property var familyMeta: [
                         { label: "F1 SOH R y SOH C", subTab: 0, supportsTime: true,  supportsGroup: true,  defaultGroup: "1-8",
                           desc: "F1 · SOH por celda\n\nEstado de salud resistivo (SOH R) y capacitivo (SOH C) calculado por celda a partir de las medidas EOC/EOD.\n\nContiene 2 gráficas:\n  • SOH R (%) por celda — degradación resistiva\n  • SOH C (%) por celda — pérdida de capacidad\n\nUna línea por celda del grupo seleccionado (1-8, 9-16 o 17-24). Eje X conmutable Tiempo/Ciclos." },
@@ -4379,6 +4652,54 @@ ApplicationWindow {
                                 anchors.verticalCenter: parent.verticalCenter
                             }
 
+                            // Active franjas badge (synced with dashboard checkboxes)
+                            Rectangle {
+                                visible: (bmsContainer.selectedPeriods || []).length >= 0
+                                anchors.verticalCenter: parent.verticalCenter
+                                height: 28; radius: 14
+                                width: franjaBadgeText.implicitWidth + 26
+                                color: (bmsContainer.selectedPeriods || []).length > 0
+                                       ? (colors.accent || "#06b6d4") + "22"
+                                       : "#f59e0b22"
+                                border.color: (bmsContainer.selectedPeriods || []).length > 0
+                                       ? (colors.accent || "#06b6d4")
+                                       : "#f59e0b"
+                                border.width: 1
+
+                                ToolTip.visible: franjaBadgeHover.hovered
+                                ToolTip.delay: 300
+                                ToolTip.text: (bmsContainer.selectedPeriods || []).length > 0
+                                    ? "Las gráficas se filtran por estas franjas. Cambia la selección en el tab BMS Dashboard."
+                                    : "Sin franjas seleccionadas: las gráficas se vacían. Marca al menos un log en el Dashboard."
+                                HoverHandler { id: franjaBadgeHover }
+
+                                Row {
+                                    anchors.centerIn: parent; spacing: 6
+                                    Image {
+                                        source: iconSource("fa5s.layer-group",
+                                            (bmsContainer.selectedPeriods || []).length > 0
+                                                ? (colors.accent || "#06b6d4") : "#f59e0b", 11)
+                                        sourceSize: Qt.size(11, 11); smooth: true
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                    Text {
+                                        id: franjaBadgeText
+                                        text: (bmsContainer.selectedPeriods || []).length
+                                              + " franja" + (((bmsContainer.selectedPeriods || []).length === 1) ? "" : "s")
+                                              + " activa" + (((bmsContainer.selectedPeriods || []).length === 1) ? "" : "s")
+                                        color: (bmsContainer.selectedPeriods || []).length > 0
+                                            ? (colors.accent || "#06b6d4") : "#f59e0b"
+                                        font.pixelSize: 11; font.bold: true
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: panel.bmsCurrentTab = 1   // jump back to dashboard
+                                }
+                            }
+
                             // Mode toggle Time/Cycles
                             Rectangle {
                                 width: 130; height: 28; radius: 6
@@ -4390,7 +4711,7 @@ ApplicationWindow {
                                 ToolTip.visible: modeHover.hovered
                                 ToolTip.delay: 400
                                 ToolTip.timeout: 10000
-                                ToolTip.text: "Modo del eje X de las gráficas:\n\n• Tiempo — ticks reales (hh:mm, día) según el timestamp de cada muestra. Se ven huecos cuando hay cortes de log.\n\n• Ciclos — índice secuencial 0..N-1 concatenando todas las muestras sin huecos (cómodo para comparar número de eventos)."
+                                ToolTip.text: "Eje X de las gráficas:\n\n• Tiempo — ticks reales (hh:mm, día) según el timestamp de cada muestra. Se respetan los huecos entre logs/franjas seleccionados en el dashboard.\n\n• Compactado — índice secuencial 0..N-1 concatenando las muestras de los logs/franjas activos sin huecos (cómodo para comparar dispersiones y nº de eventos)."
                                 HoverHandler { id: modeHover }
                                 Row {
                                     anchors.fill: parent
@@ -4417,7 +4738,7 @@ ApplicationWindow {
                                         color: !bmsAnalysisContainer.useTime
                                             ? (colors.accent || "#06b6d4") + "40" : "transparent"
                                         Text {
-                                            anchors.centerIn: parent; text: "Ciclos"
+                                            anchors.centerIn: parent; text: "Compactado"
                                             color: !bmsAnalysisContainer.useTime
                                                 ? (colors.accent || "#06b6d4") : (colors.textSecondary || "#94a3b8")
                                             font.pixelSize: 11
@@ -4596,6 +4917,8 @@ ApplicationWindow {
                                                     analysisPeriods: bmsContainer.selectedPeriods
                                                     yLabel: "%"
                                                     showTimeAxis: bmsAnalysisContainer.useTime
+                                                    gapThreshold: bmsAnalysisContainer.timeGapThreshold
+                                                    drawMode: "both"
                                                     colors: root.colors
                                                     series: {
                                                         var d = bmsAnalysisContainer.sohPerCell
@@ -4686,6 +5009,8 @@ ApplicationWindow {
                                                     analysisPeriods: bmsContainer.selectedPeriods
                                                     yLabel: "mOhm"
                                                     showTimeAxis: bmsAnalysisContainer.useTime
+                                                    gapThreshold: bmsAnalysisContainer.timeGapThreshold
+                                                    drawMode: "both"
                                                     colors: root.colors
                                                     series: {
                                                         var d = bmsAnalysisContainer.impedance
@@ -4772,6 +5097,8 @@ ApplicationWindow {
                                                     analysisPeriods: bmsContainer.selectedPeriods
                                                     yLabel: showVolt ? "mV" : "%"
                                                     showTimeAxis: bmsAnalysisContainer.useTime
+                                                    gapThreshold: bmsAnalysisContainer.timeGapThreshold
+                                                    drawMode: "both"
                                                     colors: root.colors
                                                     series: {
                                                         var d = bmsAnalysisContainer.eocEod
@@ -4839,6 +5166,8 @@ ApplicationWindow {
                                                 analysisPeriods: bmsContainer.selectedPeriods
                                                 yLabel: "%"
                                                 showTimeAxis: bmsAnalysisContainer.useTime
+                                                gapThreshold: bmsAnalysisContainer.timeGapThreshold
+                                                drawMode: "both"
                                                 colors: root.colors
                                                 series: {
                                                     var d = bmsAnalysisContainer.socData
@@ -4897,6 +5226,8 @@ ApplicationWindow {
                                                 analysisPeriods: bmsContainer.selectedPeriods
                                                 yLabel: "C"
                                                 showTimeAxis: bmsAnalysisContainer.useTime
+                                                gapThreshold: bmsAnalysisContainer.timeGapThreshold
+                                                drawMode: "both"
                                                 colors: root.colors
                                                 series: {
                                                     var d = bmsAnalysisContainer.qData
@@ -5114,6 +5445,8 @@ ApplicationWindow {
                                                 title: "SOH batería"
                                                 yLabel: "%"
                                                 showTimeAxis: bmsAnalysisContainer.useTime
+                                                gapThreshold: bmsAnalysisContainer.timeGapThreshold
+                                                drawMode: "both"
                                                 colors: root.colors
                                                 series: {
                                                     var d = bmsAnalysisContainer.sohBattery
@@ -5178,6 +5511,8 @@ ApplicationWindow {
                                                 analysisPeriods: bmsContainer.selectedPeriods
                                                 yLabel: "C"
                                                 showTimeAxis: bmsAnalysisContainer.useTime
+                                                gapThreshold: bmsAnalysisContainer.timeGapThreshold
+                                                drawMode: "both"
                                                 colors: root.colors
                                                 markerColor: "#f59e0b"
                                                 series: {
@@ -5270,6 +5605,8 @@ ApplicationWindow {
                                                 analysisPeriods: bmsContainer.selectedPeriods
                                                 yLabel: "mV"
                                                 showTimeAxis: bmsAnalysisContainer.useTime
+                                                gapThreshold: bmsAnalysisContainer.timeGapThreshold
+                                                drawMode: "both"
                                                 colors: root.colors
                                                 series: {
                                                     var rec = bmsAnalysisContainer.recalData
@@ -13731,28 +14068,115 @@ ApplicationWindow {
         padding: 0
 
         property string selectedFolder: ""
+        property string lastFolder: ""
+        property var lastFolderInfo: ({})
+        // Loading overlay state (driven by bmsManager.loadingProgress)
+        property bool loadingActive: false
+        property string loadingMessage: ""
+        property real loadingPercent: 0
+        property string _pendingFolder: ""
 
         background: Rectangle {
             color: colors.background || "#1e1e2e"
         }
 
+        function refreshLastFolder() {
+            if (!bmsManager) {
+                com15StandalonePopup.lastFolder = ""
+                com15StandalonePopup.lastFolderInfo = {}
+                return
+            }
+            var folder = bmsManager.lastFolder()
+            com15StandalonePopup.lastFolder = folder
+            if (folder !== "")
+                com15StandalonePopup.lastFolderInfo = bmsManager.inspectFolderDb(folder)
+            else
+                com15StandalonePopup.lastFolderInfo = {}
+        }
+
+        function enterFolder(folder) {
+            if (!folder) return
+            // Step 1: show overlay immediately and yield so it paints first
+            com15StandalonePopup._pendingFolder = folder
+            com15StandalonePopup.loadingActive = true
+            com15StandalonePopup.loadingMessage = "Preparando análisis…"
+            com15StandalonePopup.loadingPercent = 0
+            Qt.callLater(com15StandalonePopup._runEnterFolderHeavy)
+        }
+
+        function _runEnterFolderHeavy() {
+            // Heavy work: persists folder, activates the panel Loader which
+            // triggers openDatabase + dashboard refresh. Python emits
+            // loadingProgress signals during the slow backfill.
+            var folder = com15StandalonePopup._pendingFolder
+            if (!folder) {
+                com15StandalonePopup.loadingActive = false
+                return
+            }
+            com15StandalonePopup.loadingMessage = "Guardando preferencia…"
+            com15StandalonePopup.loadingPercent = 1
+            if (bmsManager) bmsManager.setLastFolder(folder)
+            com15StandalonePopup.selectedFolder = folder
+            // Activating the loader runs the panel construction synchronously;
+            // openDatabase inside it will pump processEvents() so the overlay
+            // updates while the backfill progresses.
+            com15StandalonePanelLoader.active = true
+            // Loader.onLoaded will fire bmsContainer.onVisibleChanged which
+            // calls openDatabase. The loadingFinished signal hides this overlay.
+        }
+
+        // ── Connect to manager's progress signals ──
+        Connections {
+            target: bmsManager
+            ignoreUnknownSignals: true
+            function onLoadingProgress(message, percent) {
+                if (com15StandalonePopup.loadingActive) {
+                    com15StandalonePopup.loadingMessage = message
+                    if (percent >= 0)
+                        com15StandalonePopup.loadingPercent = percent
+                }
+            }
+            function onLoadingFinished() {
+                if (com15StandalonePopup.loadingActive) {
+                    com15StandalonePopup.loadingPercent = 100
+                    com15StandalonePopup.loadingMessage = "Listo"
+                    // Brief delay so the user sees the "Listo" state before fade
+                    hideOverlayTimer.restart()
+                }
+            }
+        }
+
+        Timer {
+            id: hideOverlayTimer
+            interval: 350
+            repeat: false
+            onTriggered: com15StandalonePopup.loadingActive = false
+        }
+
         onAboutToShow: {
-            // Reset state each time it opens
+            // Reset transient state each time it opens, but recover last folder
             com15StandalonePopup.selectedFolder = ""
             com15StandalonePanelLoader.active = false
+            com15StandalonePopup.loadingActive = false
+            com15StandalonePopup.loadingPercent = 0
+            com15StandalonePopup.loadingMessage = ""
+            refreshLastFolder()
         }
 
         FolderDialog {
             id: com15FolderDialog
             title: "Seleccionar carpeta con logs BMS COM15"
-            currentFolder: graphManager ? ("file:///" + graphManager.logsDirectory()) : ""
+            currentFolder: {
+                if (com15StandalonePopup.lastFolder !== "")
+                    return "file:///" + com15StandalonePopup.lastFolder
+                return graphManager ? ("file:///" + graphManager.logsDirectory()) : ""
+            }
             onAccepted: {
                 var p = selectedFolder.toString()
                 if (Qt.platform.os === "windows") p = p.replace("file:///", "")
                 else p = p.replace("file://", "")
                 p = decodeURIComponent(p)
-                com15StandalonePopup.selectedFolder = p
-                com15StandalonePanelLoader.active = true
+                com15StandalonePopup.enterFolder(p)
             }
         }
 
@@ -13856,34 +14280,233 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
 
-                // Placeholder when no folder picked
+                // ── Entry view: shown until a folder is loaded ──
                 ColumnLayout {
                     anchors.centerIn: parent
-                    spacing: 16
+                    spacing: 18
+                    width: Math.min(640, parent.width - 80)
                     visible: com15StandalonePopup.selectedFolder === ""
 
+                    // Header
                     Image {
                         Layout.alignment: Qt.AlignHCenter
-                        source: iconSource("fa5s.folder-open", colors.accent || "#06b6d4", 64)
-                        sourceSize: Qt.size(64, 64); smooth: true
-                        opacity: 0.8
+                        source: iconSource("fa5s.folder-open", colors.accent || "#06b6d4", 56)
+                        sourceSize: Qt.size(56, 56); smooth: true
+                        opacity: 0.85
                     }
                     Text {
                         Layout.alignment: Qt.AlignHCenter
-                        text: "Selecciona una carpeta con logs COM15"
+                        text: com15StandalonePopup.lastFolder !== ""
+                              ? "Última carpeta analizada"
+                              : "Selecciona una carpeta con logs COM15"
                         color: colors.text || "#e2e8f0"
                         font.pixelSize: 18; font.bold: true
                     }
                     Text {
                         Layout.alignment: Qt.AlignHCenter
-                        text: "Abrirá bms_data.db o importará logs sin necesidad de cargar una gráfica"
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
+                        text: com15StandalonePopup.lastFolder !== ""
+                              ? "Puedes continuar con esta carpeta o seleccionar otra distinta."
+                              : "Abrirá bms_data.db o importará logs sin necesidad de cargar una gráfica."
                         color: colors.textSecondary || "#94a3b8"
                         font.pixelSize: 13
                     }
+
+                    // ── Last-folder card ──
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: lastFolderCol.implicitHeight + 24
+                        visible: com15StandalonePopup.lastFolder !== ""
+                        radius: 10
+                        color: (colors.surface || "#282840")
+                        border.color: (colors.border || "#334155")
+                        border.width: 1
+
+                        ColumnLayout {
+                            id: lastFolderCol
+                            anchors.fill: parent
+                            anchors.margins: 14
+                            spacing: 8
+
+                            // Path row
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Image {
+                                    source: iconSource("fa5s.folder", colors.accent || "#06b6d4", 14)
+                                    sourceSize: Qt.size(14, 14); smooth: true
+                                }
+                                Text {
+                                    text: com15StandalonePopup.lastFolder
+                                    color: colors.text || "#e2e8f0"
+                                    font.pixelSize: 13
+                                    font.family: "Consolas"
+                                    elide: Text.ElideMiddle
+                                    Layout.fillWidth: true
+                                }
+                            }
+
+                            // Status badges
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                // DB badge
+                                Rectangle {
+                                    visible: true
+                                    width: dbBadgeText.implicitWidth + 18
+                                    height: 22; radius: 11
+                                    property bool dbOk: !!com15StandalonePopup.lastFolderInfo
+                                                        && com15StandalonePopup.lastFolderInfo.db_exists === true
+                                    color: dbOk ? "#10b98122" : "#f59e0b22"
+                                    border.color: dbOk ? "#10b981" : "#f59e0b"
+                                    border.width: 1
+                                    Text {
+                                        id: dbBadgeText
+                                        anchors.centerIn: parent
+                                        text: parent.dbOk
+                                              ? "✓ bms_data.db"
+                                              : "⚠ sin bms_data.db"
+                                        color: parent.dbOk ? "#10b981" : "#f59e0b"
+                                        font.pixelSize: 11; font.bold: true
+                                    }
+                                }
+
+                                // Reports badge
+                                Rectangle {
+                                    visible: !!com15StandalonePopup.lastFolderInfo
+                                             && com15StandalonePopup.lastFolderInfo.db_exists === true
+                                    width: rBadgeText.implicitWidth + 18
+                                    height: 22; radius: 11
+                                    color: (colors.accent || "#06b6d4") + "22"
+                                    border.color: colors.accent || "#06b6d4"
+                                    border.width: 1
+                                    Text {
+                                        id: rBadgeText
+                                        anchors.centerIn: parent
+                                        text: {
+                                            var info = com15StandalonePopup.lastFolderInfo || {}
+                                            var n = info.reports_count || 0
+                                            var c14 = info.com14_count || 0
+                                            var c15 = info.com15_count || 0
+                                            return n + " reports (" + c15 + " COM15 · " + c14 + " COM14)"
+                                        }
+                                        color: colors.accent || "#06b6d4"
+                                        font.pixelSize: 11; font.bold: true
+                                    }
+                                }
+
+                                // Pending logs badge
+                                Rectangle {
+                                    visible: !!com15StandalonePopup.lastFolderInfo
+                                             && (com15StandalonePopup.lastFolderInfo.candidates_unprocessed || 0) > 0
+                                    width: pendBadgeText.implicitWidth + 18
+                                    height: 22; radius: 11
+                                    color: "#f59e0b22"
+                                    border.color: "#f59e0b"
+                                    border.width: 1
+                                    Text {
+                                        id: pendBadgeText
+                                        anchors.centerIn: parent
+                                        text: (com15StandalonePopup.lastFolderInfo.candidates_unprocessed || 0)
+                                              + " logs sin importar"
+                                        color: "#f59e0b"
+                                        font.pixelSize: 11; font.bold: true
+                                    }
+                                }
+                            }
+
+                            // Last processed timestamp
+                            Text {
+                                visible: !!com15StandalonePopup.lastFolderInfo
+                                         && (com15StandalonePopup.lastFolderInfo.last_processed || "") !== ""
+                                text: "Última importación: "
+                                      + (com15StandalonePopup.lastFolderInfo.last_processed || "")
+                                color: (colors.textSecondary || "#94a3b8")
+                                font.pixelSize: 11
+                            }
+
+                            // Action buttons
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 10
+                                Layout.topMargin: 4
+
+                                // Continue
+                                Rectangle {
+                                    Layout.preferredWidth: 220
+                                    Layout.preferredHeight: 40
+                                    radius: 8
+                                    color: continueMA.containsMouse
+                                        ? (colors.accent || "#06b6d4")
+                                        : (colors.primary || "#7c3aed")
+                                    Row {
+                                        anchors.centerIn: parent; spacing: 8
+                                        Image {
+                                            source: iconSource("fa5s.play", "#ffffff", 13)
+                                            sourceSize: Qt.size(13, 13); smooth: true
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                        Text {
+                                            text: "Continuar con esta carpeta"
+                                            color: "#ffffff"
+                                            font.pixelSize: 13; font.bold: true
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                    }
+                                    MouseArea {
+                                        id: continueMA
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: com15StandalonePopup.enterFolder(com15StandalonePopup.lastFolder)
+                                    }
+                                }
+
+                                // Change folder
+                                Rectangle {
+                                    Layout.preferredWidth: 180
+                                    Layout.preferredHeight: 40
+                                    radius: 8
+                                    color: changeMA.containsMouse
+                                        ? (colors.hover || "#334155")
+                                        : "transparent"
+                                    border.color: colors.border || "#334155"
+                                    border.width: 1
+                                    Row {
+                                        anchors.centerIn: parent; spacing: 8
+                                        Image {
+                                            source: iconSource("fa5s.exchange-alt", colors.text || "#e2e8f0", 12)
+                                            sourceSize: Qt.size(12, 12); smooth: true
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                        Text {
+                                            text: "Cambiar carpeta"
+                                            color: colors.text || "#e2e8f0"
+                                            font.pixelSize: 13
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                    }
+                                    MouseArea {
+                                        id: changeMA
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: com15FolderDialog.open()
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ── First-time fallback button ──
                     Rectangle {
                         Layout.alignment: Qt.AlignHCenter
                         Layout.preferredWidth: 240
                         Layout.preferredHeight: 44
+                        visible: com15StandalonePopup.lastFolder === ""
                         radius: 10
                         color: com15PickMA.containsMouse
                             ? (colors.accent || "#06b6d4") : (colors.primary || "#7c3aed")
@@ -13918,7 +14541,118 @@ ApplicationWindow {
                         }
                     }
                 }
-            }
-        }
-    }
-}
+
+                // ═══════════════════════════════════════════
+                //  Loading overlay (shown while openDatabase
+                //  + backfill run on the GUI thread)
+                // ═══════════════════════════════════════════
+                Rectangle {
+                    id: loadingOverlay
+                    anchors.fill: parent
+                    visible: com15StandalonePopup.loadingActive
+                color: Qt.rgba(0, 0, 0, 0.78)
+                z: 999
+
+                // Block clicks underneath
+                MouseArea {
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: {} // swallow
+                    onWheel: function(w) { w.accepted = true }
+                }
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: Math.min(520, parent.width - 80)
+                    height: loadingCol.implicitHeight + 40
+                    radius: 14
+                    color: colors.surface || "#282840"
+                    border.color: colors.border || "#334155"
+                    border.width: 1
+
+                    ColumnLayout {
+                        id: loadingCol
+                        anchors.fill: parent
+                        anchors.margins: 24
+                        spacing: 16
+
+                        // Spinner (rotating gear icon)
+                        Item {
+                            Layout.alignment: Qt.AlignHCenter
+                            width: 56; height: 56
+                            Image {
+                                id: spinnerImg
+                                anchors.centerIn: parent
+                                source: iconSource("fa5s.cog", colors.accent || "#06b6d4", 36)
+                                sourceSize: Qt.size(36, 36)
+                                smooth: true
+                                RotationAnimation on rotation {
+                                    running: com15StandalonePopup.loadingActive
+                                    from: 0; to: 360
+                                    duration: 1600
+                                    loops: Animation.Infinite
+                                }
+                            }
+                        }
+
+                        Text {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: "Cargando análisis COM15"
+                            color: colors.text || "#e2e8f0"
+                            font.pixelSize: 16; font.bold: true
+                        }
+
+                        // Status line (updated by Python progress signals)
+                        Text {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            text: com15StandalonePopup.loadingMessage
+                            color: colors.textSecondary || "#94a3b8"
+                            font.pixelSize: 12
+                            elide: Text.ElideRight
+                        }
+
+                        // Progress bar
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 8
+                            radius: 4
+                            color: (colors.background || "#1e1e2e")
+                            border.color: colors.border || "#334155"
+                            border.width: 1
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.top: parent.top
+                                anchors.bottom: parent.bottom
+                                anchors.margins: 1
+                                width: Math.max(0, Math.min(1, com15StandalonePopup.loadingPercent / 100.0))
+                                       * (parent.width - 2)
+                                radius: 3
+                                color: colors.accent || "#06b6d4"
+                                Behavior on width { NumberAnimation { duration: 180 } }
+                            }
+                        }
+
+                        Text {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: Math.round(com15StandalonePopup.loadingPercent) + " %"
+                            color: colors.accent || "#06b6d4"
+                            font.pixelSize: 11; font.bold: true
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.WordWrap
+                            text: "La primera vez con bases grandes puede tardar unos segundos: se están reconstruyendo los rangos temporales de cada report."
+                            color: (colors.textSecondary || "#94a3b8")
+                            font.pixelSize: 10
+                            opacity: 0.75
+                        }
+                    }
+                }
+                }   // close loadingOverlay
+            }       // close body Item
+        }           // close outer ColumnLayout
+    }               // close Popup
+}                   // close root Window
